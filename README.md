@@ -1,12 +1,33 @@
 # eClinic ERP — Real Environment Architecture & Provisioning Guide
 
-**eClinic ERP** (`MI'AH ICT Solutions`) is a multi-tenant healthcare operations platform consisting of a React + TypeScript + Vite SPA frontend integrated via a YARP API Gateway with 16 isolated .NET 8 / PostgreSQL microservices.
+**eClinic ERP** (`MI'AH ICT Solutions`) is a multi-tenant healthcare operations platform separating a self-contained React + TypeScript + Vite SPA under `frontend/` from 16 isolated .NET 8 / PostgreSQL microservices and YARP API Gateway under `backend/`.
+
+## Repository Structure
+
+```text
+eClinic/
+├── frontend/             # Self-contained React + TypeScript + Vite SPA
+│   ├── public/           # Public static assets & logos
+│   ├── src/              # Components, pages, contexts, API services, styles, tests
+│   ├── index.html        # HTML entry point
+│   ├── package.json      # Frontend dependencies & scripts
+│   ├── package-lock.json # Frontend npm lockfile
+│   ├── tsconfig.json     # Frontend TypeScript config
+│   ├── vite.config.ts    # Vite + Tailwind v4 configuration
+│   └── .env.example      # VITE_API_BASE_URL configuration template
+├── backend/              # 16 .NET 8 microservices, shared building blocks, tests, YARP API Gateway
+├── database/             # Schema initialization & safe PostgreSQL demo cleanup SQL
+├── infrastructure/       # Docker Compose & NGINX reverse-proxy config
+├── scripts/              # EF Core migration, backup/cleanup & initial provisioning scripts
+├── docs/                 # Architecture & local verification guides
+└── README.md
+```
 
 ## Frontend Architecture (Real Data Mode)
 
-- **Strict API Integration**: All views connect exclusively to the backend microservices via `VITE_API_BASE_URL` (default `http://localhost:5000`). Hardcoded demo datasets, local state stores, synthetic charts, and sample restore actions have been removed.
+- **Strict API Integration**: All views under `frontend/src/` connect exclusively to backend microservices via `VITE_API_BASE_URL` (configured in `frontend/.env.example`, default `http://localhost:5000`). Hardcoded demo datasets, local state stores, synthetic charts, and sample restore actions have been removed.
 - **Authentication & Security**:
-  - In-memory JWT Bearer authentication paired with single-flight refresh token rotation.
+  - In-memory/session JWT Bearer authentication paired with single-flight refresh token rotation.
   - Mandatory `MustChangePassword` gate on first sign-in (`AccountSecurityModal`).
   - Fail-closed tenant isolation: `X-Tenant-Id` is never sent from the browser; tenant scope is derived strictly from signed JWT claims.
 
@@ -47,10 +68,21 @@ Seeders no longer contain hardcoded emails, demo tenants, or default passwords.
 
 ## Frontend Verification
 
+Run directly inside `frontend/`:
+
+```bash
+cd frontend
+npm run lint
+npm test
+npm run build
+```
+
+Or from the workspace root:
+
 ```bash
 npm run lint
+npm test
 npm run build
-npx tsx --test src/core/__tests__/coreClient.test.ts
 ```
 
 ## Backend Build & Test (Requires .NET 8 SDK + PostgreSQL 16)

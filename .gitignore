@@ -1,11 +1,15 @@
 node_modules/
+frontend/node_modules/
 build/
 dist/
+frontend/dist/
 coverage/
+frontend/coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+!frontend/.env.example
 !.env.bootstrap.example
 backups/
 *.credentials.json

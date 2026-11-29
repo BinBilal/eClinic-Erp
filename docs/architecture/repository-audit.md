@@ -8,30 +8,31 @@
 
 ## 1. Existing Workspace Inspection
 
-At the start of Day 1, the workspace contained the live React + TypeScript + Vite interactive application at the repository root:
+During consolidation and Real Data Mode transition, all React + TypeScript + Vite frontend files are contained inside `frontend/`:
 
-- **Entry & Build Files (Preserved at Root for Active Vite Preview):**
-  - `index.html` — Official title (`eClinic ERP — MI'AH ICT Solutions`), Google Fonts (`Plus Jakarta Sans`, `DM Sans`, `JetBrains Mono`).
-  - `package.json` — React `19.0.1`, Vite `8.3.0`, Tailwind CSS `4.3.3`, `lucide-react`, `motion`, `express`, TypeScript `7.0.2`.
-  - `vite.config.ts` — Vite + Tailwind v4 configuration + unbundled `src/assets` copy plugin.
-  - `tsconfig.json` & `metadata.json`.
-- **Existing Frontend Source (`src/`):**
-  - `src/App.tsx` — Hash-routed workspace switcher across Public Website, Login, Super Admin Dashboard, Pharmacy Admin Dashboard, and Pharmaceutical Admin Dashboard.
-  - `src/experiences/public/PublicWebsite.tsx` — Complete Somali public website (Home, About Us, Features, Solutions, Contact Us, Apply Now, Application Status, Privacy Policy, Terms & Conditions).
-  - `src/experiences/auth/LoginView.tsx` — Login screen with demo credential quick-fill and first-login password change flow.
-  - `src/experiences/super-admin/SuperAdminDashboard.tsx` — Platform Overview, Applications, Tenants, Pharmacy Accounts, Pharmaceutical Accounts, Account Management, Reports, Notifications, Audit Logs, File Management, System Configuration, Settings, Recently Actions.
-  - `src/experiences/pharmacy/PharmacyDashboard.tsx`, `PharmacyPosView.tsx`, `LaboratoryModule.tsx` — Full Pharmacy operations, POS, Laboratory Diagnostics + WhatsApp sharing workflow, Finance Overview (3 independent charts + shared top-right filter above Pipeline), Recently Actions.
-  - `src/experiences/pharmaceutical/PharmaceuticalDashboard.tsx`, `PharmaceuticalSalesView.tsx` — Full Pharmaceutical operations, dedicated Sales & POS module, Finance Overview (3 independent charts + shared top-right filter above Pipeline), Recently Actions.
-  - `src/components/ui/` — `DashboardShell.tsx` (centered official eClinic logo, Light/Dark themes), `Logo.tsx`, `FinanceOverviewCard.tsx`, `RecentlyActionsCard.tsx`, `KpiCard.tsx`, `DataTable.tsx`, `DeleteConfirmModal.tsx`, `Charts.tsx`, `NexoraWidgets.tsx`, `Modal.tsx`, `StatusLabel.tsx`, `ThemeToggle.tsx`.
-  - `src/components/erp/` — Reusable CRUD tables & modals (`CatalogAndInventoryViews.tsx`, `PartnersAndPurchasesViews.tsx`, `FinanceExpensesReportsViews.tsx`).
-  - `src/store/demoStore.tsx`, `src/store/themeStore.tsx`, `src/data/seedData.ts`, `src/types/erp.ts`.
+- **Entry & Build Files (`frontend/`):**
+  - `frontend/index.html` — Official title (`eClinic ERP — MI'AH ICT Solutions`), Google Fonts (`Plus Jakarta Sans`, `DM Sans`, `JetBrains Mono`).
+  - `frontend/package.json` & `frontend/package-lock.json` — React `19.0.1`, Vite `8.3.0`, Tailwind CSS `4.3.3`, `lucide-react`, `motion`, `express`, TypeScript `7.0.2`.
+  - `frontend/vite.config.ts` — Vite + Tailwind v4 configuration + `frontend/src/assets` copy plugin.
+  - `frontend/tsconfig.json` & `frontend/.env.example`.
+- **Frontend Source (`frontend/src/`):**
+  - `frontend/src/App.tsx` — Route/workspace switcher across Public Website, Login, Super Admin Dashboard, Pharmacy Admin Dashboard, and Pharmaceutical Admin Dashboard.
+  - `frontend/src/experiences/public/PublicWebsite.tsx` — Complete Somali public website (Home, About Us, Features, Solutions, Contact Us, Apply Now, Application Status, Privacy Policy, Terms & Conditions).
+  - `frontend/src/experiences/auth/LoginView.tsx` — Live API login screen and mandatory first-login password change flow.
+  - `frontend/src/experiences/super-admin/SuperAdminDashboard.tsx` — Platform Overview, Applications, Tenants, Pharmacy Accounts, Pharmaceutical Accounts, Account Management, Reports, Notifications, Audit Logs, File Management, System Configuration, Settings, Recently Actions.
+  - `frontend/src/experiences/pharmacy/PharmacyDashboard.tsx`, `PharmacyPosView.tsx`, `LaboratoryModule.tsx` — Full Pharmacy operations, POS, Laboratory Diagnostics + WhatsApp sharing workflow, Finance Overview (3 independent charts + shared top-right filter above Pipeline), Recently Actions.
+  - `frontend/src/experiences/pharmaceutical/PharmaceuticalDashboard.tsx`, `PharmaceuticalSalesView.tsx` — Full Pharmaceutical operations, dedicated Sales & POS module, Finance Overview (3 independent charts + shared top-right filter above Pipeline), Recently Actions.
+  - `frontend/src/components/ui/` — `DashboardShell.tsx` (centered official eClinic logo, Light/Dark themes), `Logo.tsx`, `FinanceOverviewCard.tsx`, `RecentlyActionsCard.tsx`, `KpiCard.tsx`, `DataTable.tsx`, `DeleteConfirmModal.tsx`, `Charts.tsx`, `NexoraWidgets.tsx`, `Modal.tsx`, `StatusLabel.tsx`, `ThemeToggle.tsx`.
+  - `frontend/src/components/erp/` — Reusable CRUD tables & modals (`CatalogAndInventoryViews.tsx`, `PartnersAndPurchasesViews.tsx`, `FinanceExpensesReportsViews.tsx`).
+  - `frontend/src/core/` — Typed API client, 16-microservice SDK wrappers, AuthContext, ProtectedRoute, RBAC permissions, and core unit tests (`frontend/src/core/__tests__/coreClient.test.ts`).
+  - `frontend/src/store/themeStore.tsx`, `frontend/src/types/erp.ts`.
 
 ---
 
 ## 2. Preserved Code & Structural Decision
 
 - **Existing Frontend Preserved:** All existing working UI modules, branding (`#1E396A` Navy, `#F05D21` Orange, `#396BA4` Secondary Blue, `#FFFFFF`, `#F4F6F9`), Somali public website copy, English dashboards, 3-chart Finance Overview layout, and centered sidebar logo are preserved intact.
-- **Root Vite Compatibility:** `package.json`, `index.html`, `vite.config.ts`, and `src/` remain anchored at workspace root so the active Node/Vite development preview and `npm run lint` / `npm run build` remain 100% functional. New frontend integration foundation layers (`src/core/api/`, `src/core/auth/`, `src/core/permissions/`) are added directly inside `src/core/`.
+- **Clean Monorepo Separation:** All frontend source, assets, tests, and config live under `frontend/`, separated from `backend/`, `database/`, `infrastructure/`, `scripts/`, and `docs/`. Root `package.json` acts solely as a zero-dependency workspace script delegator to `frontend/`.
 
 ---
 
