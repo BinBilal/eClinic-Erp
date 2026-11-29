@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.PharmaceuticalManagement.Domain</AssemblyName>
+    <RootNamespace>eClinic.PharmaceuticalManagement.Domain</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\SharedKernel\SharedKernel.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\SharedContracts\SharedContracts.csproj" />
+  </ItemGroup>
+</Project>

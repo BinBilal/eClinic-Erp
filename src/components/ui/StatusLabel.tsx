@@ -51,7 +51,9 @@ export function inferTone(status: string): SemanticTone {
     s.includes('active') ||
     s.includes('paid') ||
     s.includes('answered') ||
+    s.includes('completed') ||
     s.includes('delivered') ||
+    s.includes('sent') ||
     s.includes('valid') ||
     s.includes('received')
   ) {
@@ -60,6 +62,8 @@ export function inferTone(status: string): SemanticTone {
   if (
     s.includes('rejected') ||
     s.includes('suspended') ||
+    s.includes('deactivated') ||
+    s.includes('void') ||
     s.includes('expired') ||
     s.includes('failed') ||
     s.includes('locked') ||

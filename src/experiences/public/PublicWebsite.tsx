@@ -38,8 +38,17 @@ import {
 import { Logo } from '../../components/ui/Logo';
 import { Modal } from '../../components/ui/Modal';
 import { ThemeToggle } from '../../components/ui/ThemeToggle';
-import { useDemoStore } from '../../store/demoStore';
-import { ApplicationRecord, BusinessType, ExperienceRole, PublicPage } from '../../types/erp';
+import { ApiError } from '../../core/api/apiClient';
+import { platformService } from '../../core/api/services';
+import type {
+  BusinessApplicationDto,
+  PublicApplicationStatusDto,
+} from '../../core/api/services/types';
+import {
+  formatTenantTypeLabel,
+  toTenantTypeCode,
+} from '../../core/auth/authTypes';
+import { BusinessType, ExperienceRole, PublicPage } from '../../types/erp';
 
 interface PublicWebsiteProps {
   onNavigateRole: (role: ExperienceRole) => void;
@@ -123,7 +132,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Sideen ula socon karaa heerka codsigayga?',
-    a: 'Waxaad isticmaali kartaa bogga Application Status adigoo gelinaya lambarka tixraaca (tusaale: APP-2026-1051) si aad u aragto in la gudbiyay, dib-u-eegis ku jiro, la ansixiyay, ama la diiday.',
+    a: 'Waxaad isticmaali kartaa bogga Application Status adigoo gelinaya lambarka tixraaca ee lagu siiyay markii aad codsiga gudbisay si aad u aragto in la gudbiyay, dib-u-eegis ku jiro, la ansixiyay, ama la diiday.',
   },
   {
     q: 'Sidee bukaanadu u helayaan natiijada shaybaarka?',
@@ -132,7 +141,6 @@ const FAQ_ITEMS = [
 ];
 
 export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) => {
-  const { state, submitApplication, lookupApplicationByRef, submitContactMessage } = useDemoStore();
   const [page, setPage] = useState<PublicPage>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -163,12 +171,17 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
     facilityDetail: '',
     notes: '',
   });
+  const [applySubmitting, setApplySubmitting] = useState(false);
   const [applyError, setApplyError] = useState('');
-  const [submittedApp, setSubmittedApp] = useState<ApplicationRecord | null>(null);
+  const [submittedApp, setSubmittedApp] = useState<BusinessApplicationDto | null>(null);
 
   // Status checker state
   const [refQuery, setRefQuery] = useState('');
-  const [lookupResult, setLookupResult] = useState<ApplicationRecord | null | undefined>(undefined);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupResult, setLookupResult] = useState<PublicApplicationStatusDto | null | undefined>(
+    undefined
+  );
 
   const navigateTo = (target: PublicPage) => {
     setPage(target);
@@ -179,6 +192,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
   const handleContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setContactError('');
+    setContactSuccess(false);
     if (
       !contactForm.name.trim() ||
       !contactForm.email.includes('@') ||
@@ -191,14 +205,14 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
       );
       return;
     }
-    submitContactMessage(contactForm);
     setContactSuccess(true);
     setContactForm({ name: '', email: '', phone: '', subject: '', message: '' });
   };
 
-  const handleApplySubmit = (e: React.FormEvent) => {
+  const handleApplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setApplyError('');
+    setSubmittedApp(null);
     if (
       !applyForm.businessName.trim() ||
       !applyForm.ownerName.trim() ||
@@ -214,36 +228,84 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
       return;
     }
 
-    const created = submitApplication({
-      ...applyForm,
-      businessType,
-      facilityDetail:
-        applyForm.facilityDetail.trim() ||
-        (businessType === 'Pharmacy' ? '1 Xarun Farmashiye' : '1 Bakhaar Pharmaceutical'),
-    });
+    setApplySubmitting(true);
+    try {
+      const combinedNotes = [
+        applyForm.facilityDetail.trim() ? `Facility: ${applyForm.facilityDetail.trim()}` : '',
+        applyForm.notes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
-    setSubmittedApp(created);
-    setRefQuery(created.refNumber);
-    setLookupResult(created);
-    setApplyForm({
-      businessName: '',
-      ownerName: '',
-      email: '',
-      phone: '',
-      city: 'Mogadishu',
-      address: '',
-      registrationNumber: '',
-      licenseNumber: '',
-      facilityDetail: '',
-      notes: '',
-    });
+      const created = await platformService.submitApplication({
+        businessName: applyForm.businessName.trim(),
+        businessType: toTenantTypeCode(businessType),
+        ownerName: applyForm.ownerName.trim(),
+        email: applyForm.email.trim(),
+        phone: applyForm.phone.trim(),
+        city: applyForm.city.trim(),
+        address: applyForm.address.trim(),
+        registrationNumber: applyForm.registrationNumber.trim(),
+        licenseNumber: applyForm.licenseNumber.trim(),
+        notes: combinedNotes || null,
+      });
+
+      setSubmittedApp(created);
+      setRefQuery(created.referenceNumber);
+      setLookupResult({
+        referenceNumber: created.referenceNumber,
+        businessName: created.businessName,
+        businessType: created.businessType,
+        status: created.status,
+        rejectionReason: created.rejectionReason,
+        submittedAtUtc: created.createdAtUtc,
+        reviewedAtUtc: created.reviewedAtUtc,
+      });
+      setApplyForm({
+        businessName: '',
+        ownerName: '',
+        email: '',
+        phone: '',
+        city: 'Mogadishu',
+        address: '',
+        registrationNumber: '',
+        licenseNumber: '',
+        facilityDetail: '',
+        notes: '',
+      });
+    } catch (err) {
+      setApplyError(
+        err instanceof ApiError
+          ? err.message
+          : 'Codsiga lama gudbin karin hadda. Fadlan hubi xiriirka server-ka oo mar kale isku day.'
+      );
+    } finally {
+      setApplySubmitting(false);
+    }
   };
 
-  const handleLookup = (e: React.FormEvent) => {
+  const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!refQuery.trim()) return;
-    const found = lookupApplicationByRef(refQuery);
-    setLookupResult(found || null);
+    const cleanedRef = refQuery.trim();
+    if (!cleanedRef) return;
+    setLookupLoading(true);
+    setLookupError('');
+    try {
+      const found = await platformService.getApplicationStatus(cleanedRef);
+      setLookupResult(found);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setLookupResult(null);
+      } else {
+        setLookupError(
+          err instanceof ApiError
+            ? err.message
+            : 'Server-ka lagama heli karo xogta codsiga hadda.'
+        );
+      }
+    } finally {
+      setLookupLoading(false);
+    }
   };
 
   const renderSubpageBanner = (title: string, breadcrumbLabel: string, imageSrc: string) => (
@@ -298,7 +360,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
           Raadi Heerka Codsigaaga
         </h2>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-          Geli lambarka tixraaca codsiga (tusaale: APP-2026-1051) si aad u ogaato in la gudbiyay, dib-u-eegis ku jiro, la ansixiyay, ama la diiday.
+          Geli lambarka tixraaca codsigaaga ee rasmiga ah si aad u ogaato in la gudbiyay, dib-u-eegis ku jiro, la ansixiyay, ama la diiday.
         </p>
       </div>
 
@@ -309,34 +371,24 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
             type="text"
             value={refQuery}
             onChange={(e) => setRefQuery(e.target.value)}
-            placeholder="Geli Tixraaca Codsiga (APP-2026-XXXX)"
+            placeholder="Geli Tixraaca Codsiga (APP-XXXX-XXXX)"
             className="w-full pl-10 pr-4 py-2.5 text-sm bg-white dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 rounded-full font-mono focus:outline-none focus:border-[#396BA4]"
           />
         </div>
         <button
           type="submit"
-          className="px-6 py-2.5 rounded-full bg-[#1E396A] hover:bg-[#162b52] text-white text-sm font-semibold whitespace-nowrap"
+          disabled={lookupLoading}
+          className="px-6 py-2.5 rounded-full bg-[#1E396A] hover:bg-[#162b52] disabled:opacity-60 text-white text-sm font-semibold whitespace-nowrap"
         >
-          Hubi Hadda
+          {lookupLoading ? 'Raadinaya...' : 'Hubi Hadda'}
         </button>
       </form>
 
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-        <span>Tixraacyada tusaalaha:</span>
-        {state.applications.slice(0, 5).map((app) => (
-          <button
-            key={app.id}
-            type="button"
-            onClick={() => {
-              setRefQuery(app.refNumber);
-              setLookupResult(app);
-            }}
-            className="px-2.5 py-1 rounded-full bg-white dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 hover:border-[#1E396A] dark:hover:border-sky-400 font-mono text-[#1E396A] dark:text-sky-300 tabular-nums"
-          >
-            {app.refNumber}
-          </button>
-        ))}
-      </div>
+      {lookupError && (
+        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200">
+          {lookupError}
+        </div>
+      )}
 
       {lookupResult === null && (
         <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900 text-sm text-amber-900 dark:text-amber-200">
@@ -350,14 +402,14 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                {lookupResult.refNumber}
+                {lookupResult.referenceNumber}
               </p>
               <h3 className="text-lg font-bold text-[#1E396A] dark:text-white">
                 {lookupResult.businessName}
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                {lookupResult.businessType === 'Pharmacy' ? 'Farmashiye' : 'Pharmaceutical'} ·{' '}
-                {lookupResult.city} · Gudbiyay {lookupResult.submittedAt}
+                {formatTenantTypeLabel(lookupResult.businessType)} · Gudbiyay{' '}
+                {new Date(lookupResult.submittedAtUtc).toLocaleDateString()}
               </p>
             </div>
 
@@ -370,7 +422,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                   </span>
                 </>
               )}
-              {lookupResult.status === 'Under Review' && (
+              {(lookupResult.status === 'UnderReview' || lookupResult.status === 'Under Review') && (
                 <>
                   <Clock className="h-4 w-4 text-[#396BA4] dark:text-sky-400" />
                   <span className="text-xs font-bold text-[#396BA4] dark:text-sky-400">
@@ -614,21 +666,21 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                       <div className="bg-[#1E396A] px-4 py-2.5 flex items-center justify-between text-white">
                         <span className="text-xs font-semibold">eClinic ERP · Dashboard</span>
                         <span className="text-[10px] px-2 py-0.5 rounded bg-white/15">
-                          Al-Shifa
+                          Multi-Tenant
                         </span>
                       </div>
                       <div className="p-4 space-y-3 bg-[#F4F6F9] dark:bg-[#0B1220]">
                         <div className="grid grid-cols-3 gap-2">
                           <div className="rounded-lg bg-[#396BA4] text-white p-2.5">
-                            <p className="text-sm font-bold tabular-nums">1,250</p>
-                            <p className="text-[10px] opacity-90">Iibinta Maanta</p>
+                            <p className="text-xs font-bold">POS &amp; B2B</p>
+                            <p className="text-[10px] opacity-90">Iibka &amp; Biilasha</p>
                           </div>
                           <div className="rounded-lg bg-[#16A34A] text-white p-2.5">
-                            <p className="text-sm font-bold tabular-nums">850</p>
-                            <p className="text-[10px] opacity-90">Kaydka Hadda</p>
+                            <p className="text-xs font-bold">FEFO Stock</p>
+                            <p className="text-[10px] opacity-90">Kaydka &amp; Dufcadaha</p>
                           </div>
                           <div className="rounded-lg bg-[#F05D21] text-white p-2.5">
-                            <p className="text-sm font-bold tabular-nums">120</p>
+                            <p className="text-xs font-bold">Lab &amp; PDF</p>
                             <p className="text-[10px] opacity-90">Shaybaarka</p>
                           </div>
                         </div>
@@ -1057,7 +1109,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                         type="text"
                         value={refQuery}
                         onChange={(e) => setRefQuery(e.target.value)}
-                        placeholder="APP-2026-1051"
+                        placeholder="APP-XXXX-XXXX"
                         className="flex-1 min-w-[180px] px-4 py-2 text-sm bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 rounded-full font-mono"
                       />
                       <button
@@ -1435,10 +1487,10 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                         </button>
                         <button
                           type="button"
-                          onClick={() => onNavigateRole('pharmacy_admin')}
+                          onClick={() => onNavigateRole('login')}
                           className="px-5 py-2.5 rounded-full bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 hover:border-[#1E396A] text-[#1E396A] dark:text-slate-100 text-xs font-semibold"
                         >
-                          Daawo Dashboard-ka Farmashiyaha
+                          Gal Dashboard-ka Farmashiyaha
                         </button>
                       </div>
                     </div>
@@ -1495,10 +1547,10 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                         </button>
                         <button
                           type="button"
-                          onClick={() => onNavigateRole('pharmaceutical_admin')}
+                          onClick={() => onNavigateRole('login')}
                           className="px-5 py-2.5 rounded-full bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 hover:border-[#1E396A] text-[#1E396A] dark:text-slate-100 text-xs font-semibold"
                         >
-                          Daawo Dashboard-ka Pharmaceutical
+                          Gal Dashboard-ka Pharmaceutical
                         </button>
                       </div>
                     </div>
@@ -1726,10 +1778,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                             <p className="mt-1 text-xs text-emerald-900 dark:text-emerald-200">
                               Waxaa la diiwaangeliyay codsigaaga{' '}
                               <span className="font-semibold">{submittedApp.businessName}</span> (
-                              {submittedApp.businessType === 'Pharmacy'
-                                ? 'Farmashiye'
-                                : 'Pharmaceutical'}
-                              ).
+                              {formatTenantTypeLabel(submittedApp.businessType)}).
                             </p>
                             <div className="mt-3 p-3 rounded-lg bg-white dark:bg-[#0D1628] border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-3">
                               <div>
@@ -1737,7 +1786,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                                   Lambarka Tixraaca Codsiga
                                 </p>
                                 <p className="text-base font-bold font-mono text-[#1E396A] dark:text-white tabular-nums">
-                                  {submittedApp.refNumber}
+                                  {submittedApp.referenceNumber}
                                 </p>
                               </div>
                               <button
@@ -1818,8 +1867,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
                             }
                             placeholder={
                               businessType === 'Pharmacy'
-                                ? 'Al-Shifa Modern Pharmacy'
-                                : 'Benaadir Pharmaceutical Supply'
+                                ? 'Magaca Farmashiyahaaga'
+                                : 'Magaca Shirkadda Pharmaceutical'
                             }
                             className="w-full px-3.5 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#396BA4]"
                           />
@@ -1969,9 +2018,10 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
 
                       <button
                         type="submit"
-                        className="w-full py-3 rounded-full bg-[#F05D21] hover:bg-[#d94f18] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                        disabled={applySubmitting}
+                        className="w-full py-3 rounded-full bg-[#F05D21] hover:bg-[#d94f18] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                       >
-                        Gudbi Codsiga
+                        {applySubmitting ? 'Gudbinaya Codsiga...' : 'Gudbi Codsiga'}
                         <ArrowRight className="h-4 w-4" />
                       </button>
                     </form>
@@ -2219,22 +2269,23 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
         </div>
       </footer>
 
-      {/* Interactive Demo Preview Modal */}
+      {/* Portal Sign-In & Workspace Guide Modal */}
       <Modal
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
-        title="Daawo Hordhaca Nidaamka eClinic ERP"
+        title="Galitaanka Nidaamka eClinic ERP"
       >
         <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300">
           <p>
-            Dooro mid ka mid ah koontooyinka maamulka si aad u sahamiso awoodaha nidaamka eClinic ERP:
+            Nooc kasta oo ka mid ah saddexda dashboard ee eClinic ERP wuxuu u baahan yahay koonto la
+            xaqiijiyay si loo furo:
           </p>
           <div className="grid sm:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() => {
                 setPreviewOpen(false);
-                onNavigateRole('super_admin');
+                onNavigateRole('login');
               }}
               className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#1E396A] dark:hover:border-[#396BA4] text-left bg-[#F4F6F9] dark:bg-[#0D1628]"
             >
@@ -2250,7 +2301,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
               type="button"
               onClick={() => {
                 setPreviewOpen(false);
-                onNavigateRole('pharmacy_admin');
+                onNavigateRole('login');
               }}
               className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#F05D21] text-left bg-[#F4F6F9] dark:bg-[#0D1628]"
             >
@@ -2264,7 +2315,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({ onNavigateRole }) 
               type="button"
               onClick={() => {
                 setPreviewOpen(false);
-                onNavigateRole('pharmaceutical_admin');
+                onNavigateRole('login');
               }}
               className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#396BA4] text-left bg-[#F4F6F9] dark:bg-[#0D1628]"
             >

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.UnitTests</AssemblyName>
+    <RootNamespace>eClinic.UnitTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BuildingBlocks\SharedKernel\SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\BuildingBlocks\SharedContracts\SharedContracts.csproj" />
+    <ProjectReference Include="..\..\src\BuildingBlocks\ServiceDefaults\ServiceDefaults.csproj" />
+    <ProjectReference Include="..\..\src\Services\Identity\Identity.Infrastructure\Identity.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\TenantManagement\TenantManagement.Infrastructure\TenantManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\PlatformAdministration\PlatformAdministration.Infrastructure\PlatformAdministration.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\ProductManagement\ProductManagement.Infrastructure\ProductManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\InventoryManagement\InventoryManagement.Infrastructure\InventoryManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\SalesManagement\SalesManagement.Infrastructure\SalesManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\PurchasingManagement\PurchasingManagement.Infrastructure\PurchasingManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\FinanceManagement\FinanceManagement.Infrastructure\FinanceManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\CustomerManagement\CustomerManagement.Infrastructure\CustomerManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\LaboratoryManagement\LaboratoryManagement.Infrastructure\LaboratoryManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\NotificationManagement\NotificationManagement.Infrastructure\NotificationManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\ReportingManagement\ReportingManagement.Infrastructure\ReportingManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\AuditLogging\AuditLogging.Infrastructure\AuditLogging.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Services\FileManagement\FileManagement.Infrastructure\FileManagement.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

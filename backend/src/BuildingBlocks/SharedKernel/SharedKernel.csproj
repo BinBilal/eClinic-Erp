@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.SharedKernel</AssemblyName>
+    <RootNamespace>eClinic.SharedKernel</RootNamespace>
+  </PropertyGroup>
+</Project>

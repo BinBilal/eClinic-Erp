@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.FunctionalTests</AssemblyName>
+    <RootNamespace>eClinic.FunctionalTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Services\Identity\Identity.Api\Identity.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\TenantManagement\TenantManagement.Api\TenantManagement.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\PlatformAdministration\PlatformAdministration.Api\PlatformAdministration.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\ReportingManagement\ReportingManagement.Api\ReportingManagement.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\AuditLogging\AuditLogging.Api\AuditLogging.Api.csproj" />
+    <ProjectReference Include="..\..\src\Services\FileManagement\FileManagement.Api\FileManagement.Api.csproj" />
+  </ItemGroup>
+</Project>

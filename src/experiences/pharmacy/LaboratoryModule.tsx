@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Edit3,
+  Download,
   Eye,
   FileText,
   FlaskConical,
@@ -11,106 +11,187 @@ import {
   ShieldAlert,
   Trash2,
   UserPlus,
-  XCircle,
 } from 'lucide-react';
+import { ErrorRetryPanel, LoadingPanel } from '../../components/ui/AsyncState';
 import { ColumnDef, DataTable } from '../../components/ui/DataTable';
 import { DeleteConfirmModal } from '../../components/ui/DeleteConfirmModal';
 import { KpiCard } from '../../components/ui/KpiCard';
 import { Logo } from '../../components/ui/Logo';
 import { Modal } from '../../components/ui/Modal';
 import { StatusLabel } from '../../components/ui/StatusLabel';
-import { useDemoStore } from '../../store/demoStore';
-import { LabRequestRecord, PatientRecord } from '../../types/erp';
+import { ApiError } from '../../core/api/apiClient';
+import { filesService, laboratoryService, pharmacyService } from '../../core/api/services';
+import type {
+  LabPatientDto,
+  LabReportPreviewDto,
+  LabTestDto,
+  PharmacyProfileDto,
+} from '../../core/api/services/types';
+import { useAuth } from '../../core/auth/AuthContext';
+import { PERMISSIONS } from '../../core/permissions/permissions';
 
 interface LaboratoryModuleProps {
   onToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
 export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) => {
-  const {
-    state,
-    registerPatient,
-    updatePatient,
-    deletePatient,
-    createLabRequest,
-    updateLabRequest,
-    deleteLabRequest,
-    submitLabResult,
-    simulateWhatsappDelivery,
-  } = useDemoStore();
+  const { can } = useAuth();
+  const canViewLab = can(PERMISSIONS.LABORATORY_READ) || can(PERMISSIONS.LABORATORY_MANAGE);
+  const canManageLab = can(PERMISSIONS.LABORATORY_MANAGE);
 
   const [tab, setTab] = useState<'requests' | 'patients'>('requests');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Answered'>('All');
 
+  const [patients, setPatients] = useState<LabPatientDto[]>([]);
+  const [tests, setTests] = useState<LabTestDto[]>([]);
+  const [profile, setProfile] = useState<PharmacyProfileDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
   // Modals
   const [patientModalOpen, setPatientModalOpen] = useState(false);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
-  const [resultModalReq, setResultModalReq] = useState<LabRequestRecord | null>(null);
-  const [reportModalReq, setReportModalReq] = useState<LabRequestRecord | null>(null);
-  const [viewingRequest, setViewingRequest] = useState<LabRequestRecord | null>(null);
-  const [editingRequest, setEditingRequest] = useState<LabRequestRecord | null>(null);
-  const [editRequestForm, setEditRequestForm] = useState({
-    patientId: '',
-    testName: '',
-    testCategory: 'Hematology',
-    status: 'Pending' as 'Pending' | 'Answered',
-    resultValues: '',
-    resultSummary: '',
-    clinicalNotes: '',
-  });
-  const [deleteTargetRequest, setDeleteTargetRequest] = useState<LabRequestRecord | null>(null);
+  const [resultModalReq, setResultModalReq] = useState<LabTestDto | null>(null);
+  const [viewingRequest, setViewingRequest] = useState<LabTestDto | null>(null);
+  const [viewingPatient, setViewingPatient] = useState<LabPatientDto | null>(null);
+  const [deleteTargetPatient, setDeleteTargetPatient] = useState<LabPatientDto | null>(null);
 
-  const [viewingPatient, setViewingPatient] = useState<PatientRecord | null>(null);
-  const [editingPatient, setEditingPatient] = useState<PatientRecord | null>(null);
-  const [editPatientForm, setEditPatientForm] = useState({
-    fullName: '',
-    age: '30',
-    gender: 'Female' as 'Male' | 'Female',
-    phone: '',
-    address: '',
-  });
-  const [deleteTargetPatient, setDeleteTargetPatient] = useState<PatientRecord | null>(null);
+  const [reportTest, setReportTest] = useState<LabTestDto | null>(null);
+  const [reportPreview, setReportPreview] = useState<LabReportPreviewDto | null>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
+  const [sharingWhatsApp, setSharingWhatsApp] = useState(false);
+  const [whatsAppPhoneOverride, setWhatsAppPhoneOverride] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  // Forms
   const [patientForm, setPatientForm] = useState({
     fullName: '',
     age: '30',
     gender: 'Female' as 'Male' | 'Female',
     phone: '',
-    address: '',
+    notes: '',
   });
 
   const [requestForm, setRequestForm] = useState({
-    patientId: state.patients[0]?.id || '',
+    patientId: '',
     testName: 'Complete Blood Count (CBC)',
     testCategory: 'Hematology',
+    requestedByClinician: '',
   });
 
   const [resultForm, setResultForm] = useState({
     resultValues: '',
     resultSummary: '',
+    referenceRange: '',
     clinicalNotes: '',
   });
 
-  const totalRequests = state.labRequests.length;
-  const answeredCount = state.labRequests.filter((r) => r.status === 'Answered').length;
-  const pendingCount = state.labRequests.filter((r) => r.status === 'Pending').length;
+  const loadLabData = useCallback(async () => {
+    if (!canViewLab) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const [patientsRes, testsRes, prof] = await Promise.all([
+        laboratoryService.listPatients({ pageSize: 200 }),
+        laboratoryService.listTests({ pageSize: 200 }),
+        pharmacyService.getProfile().catch(() => null),
+      ]);
+      setPatients(patientsRes.items);
+      setTests(testsRes.items);
+      setProfile(prof);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load laboratory data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [canViewLab]);
+
+  useEffect(() => {
+    void loadLabData();
+  }, [loadLabData]);
+
+  const totalRequests = tests.length;
+  const answeredCount = tests.filter((r) => r.status === 'Answered').length;
+  const pendingCount = tests.filter((r) => r.status === 'Pending').length;
 
   const filteredRequests = useMemo(
-    () =>
-      state.labRequests.filter(
-        (r) => statusFilter === 'All' || r.status === statusFilter
-      ),
-    [state.labRequests, statusFilter]
+    () => tests.filter((r) => statusFilter === 'All' || r.status === statusFilter),
+    [tests, statusFilter]
   );
 
-  const requestColumns: ColumnDef<LabRequestRecord>[] = [
+  const openOfficialReport = async (test: LabTestDto) => {
+    setReportTest(test);
+    setWhatsAppPhoneOverride(test.patientPhone);
+    setLoadingReport(true);
+    try {
+      const preview = test.reportGenerated
+        ? await laboratoryService.getReportPreview(test.id)
+        : await laboratoryService.generateReport(test.id);
+      setReportPreview(preview);
+      await loadLabData();
+    } catch (err) {
+      onToast(
+        err instanceof ApiError ? err.message : 'Unable to generate laboratory report.',
+        'error'
+      );
+      setReportTest(null);
+    } finally {
+      setLoadingReport(false);
+    }
+  };
+
+  const handleDownloadReportFile = async () => {
+    if (!reportPreview?.reportFileId) {
+      onToast('No stored report document is linked yet.', 'error');
+      return;
+    }
+    try {
+      await filesService.download(
+        reportPreview.reportFileId,
+        reportPreview.reportFileName || `${reportPreview.requestNumber}.html`
+      );
+      onToast(`Downloaded ${reportPreview.reportFileName || 'laboratory report'}.`);
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to download report file.', 'error');
+    }
+  };
+
+  const handleShareWhatsApp = async () => {
+    if (!reportTest || !canManageLab) return;
+    setSharingWhatsApp(true);
+    try {
+      const updated = await laboratoryService.shareWhatsApp(
+        reportTest.id,
+        whatsAppPhoneOverride.trim() || null
+      );
+      setReportTest(updated);
+      setTests((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (reportPreview) {
+        setReportPreview({
+          ...reportPreview,
+          whatsAppDeliveryStatus: updated.whatsAppDeliveryStatus,
+        });
+      }
+      onToast(`WhatsApp delivery dispatched for ${updated.requestNumber} (${updated.whatsAppDeliveryStatus}).`);
+    } catch (err) {
+      onToast(
+        err instanceof ApiError ? err.message : 'WhatsApp report delivery failed.',
+        'error'
+      );
+    } finally {
+      setSharingWhatsApp(false);
+    }
+  };
+
+  const requestColumns: ColumnDef<LabTestDto>[] = [
     {
       key: 'req',
       header: 'Request #',
       render: (r) => (
         <span className="font-mono text-xs font-semibold text-[#1E396A] dark:text-sky-300">
-          {r.requestNo}
+          {r.requestNumber}
         </span>
       ),
     },
@@ -139,7 +220,7 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
       header: 'Request Date',
       render: (r) => (
         <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
-          {r.requestDate}
+          {r.createdAtUtc.slice(0, 10)}
         </span>
       ),
     },
@@ -153,11 +234,11 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
       header: 'WhatsApp Delivery',
       render: (r) => (
         <StatusLabel
-          label={r.whatsappStatus}
+          label={r.whatsAppDeliveryStatus}
           tone={
-            r.whatsappStatus === 'Delivered'
+            r.whatsAppDeliveryStatus === 'Delivered' || r.whatsAppDeliveryStatus === 'Sent'
               ? 'success'
-              : r.whatsappStatus === 'Failed'
+              : r.whatsAppDeliveryStatus === 'Failed'
               ? 'error'
               : 'neutral'
           }
@@ -172,34 +253,25 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
           <button
             type="button"
-            title="View Request Details"
-            onClick={() => (r.status === 'Answered' ? setReportModalReq(r) : setViewingRequest(r))}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            title={r.status === 'Answered' ? 'View Official Report' : 'View Request'}
+            onClick={() =>
+              r.status === 'Answered' ? void openOfficialReport(r) : setViewingRequest(r)
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
           >
-            <Eye className="h-3.5 w-3.5" />
-            View
+            {r.status === 'Answered' ? (
+              <>
+                <FileText className="h-3.5 w-3.5" />
+                Report
+              </>
+            ) : (
+              <>
+                <Eye className="h-3.5 w-3.5" />
+                View
+              </>
+            )}
           </button>
-          <button
-            type="button"
-            title="Edit Lab Request"
-            onClick={() => {
-              setEditingRequest(r);
-              setEditRequestForm({
-                patientId: r.patientId,
-                testName: r.testName,
-                testCategory: r.testCategory,
-                status: r.status,
-                resultValues: r.resultValues || '',
-                resultSummary: r.resultSummary || '',
-                clinicalNotes: r.clinicalNotes || '',
-              });
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit
-          </button>
-          {r.status === 'Pending' && (
+          {canManageLab && r.status === 'Pending' && (
             <button
               type="button"
               onClick={() => {
@@ -207,29 +279,21 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
                 setResultForm({
                   resultValues: '',
                   resultSummary: '',
+                  referenceRange: '',
                   clinicalNotes: '',
                 });
               }}
-              className="px-2 py-1 rounded-md bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-medium"
+              className="px-2.5 py-1 rounded-md bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-medium"
             >
-              Results
+              Enter Results
             </button>
           )}
-          <button
-            type="button"
-            title="Archive / Delete Lab Request"
-            onClick={() => setDeleteTargetRequest(r)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </button>
         </div>
       ),
     },
   ];
 
-  const patientColumns: ColumnDef<PatientRecord>[] = [
+  const patientColumns: ColumnDef<LabPatientDto>[] = [
     {
       key: 'code',
       header: 'Patient ID',
@@ -256,17 +320,25 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
     {
       key: 'phone',
       header: 'Phone (WhatsApp)',
-      render: (p) => <span className="text-xs tabular-nums text-slate-700 dark:text-slate-300">{p.phone}</span>,
+      render: (p) => (
+        <span className="text-xs tabular-nums text-slate-700 dark:text-slate-300">{p.phone}</span>
+      ),
     },
     {
-      key: 'addr',
-      header: 'Address',
-      render: (p) => <span className="text-xs text-slate-500 dark:text-slate-400">{p.address}</span>,
+      key: 'notes',
+      header: 'Notes',
+      render: (p) => (
+        <span className="text-xs text-slate-500 dark:text-slate-400">{p.notes || '—'}</span>
+      ),
     },
     {
       key: 'reg',
       header: 'Registered',
-      render: (p) => <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{p.registeredAt}</span>,
+      render: (p) => (
+        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+          {p.createdAtUtc.slice(0, 10)}
+        </span>
+      ),
     },
     {
       key: 'actions',
@@ -282,35 +354,38 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             <Eye className="h-3.5 w-3.5" />
             View
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPatient(p);
-              setEditPatientForm({
-                fullName: p.fullName,
-                age: String(p.age),
-                gender: p.gender,
-                phone: p.phone,
-                address: p.address,
-              });
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteTargetPatient(p)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </button>
+          {canManageLab && (
+            <button
+              type="button"
+              onClick={() => setDeleteTargetPatient(p)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </button>
+          )}
         </div>
       ),
     },
   ];
+
+  if (!canViewLab) {
+    return (
+      <div className="bg-white dark:bg-[#111B2E] border border-red-200 dark:border-red-900/60 rounded-xl p-6 text-xs text-red-700 dark:text-red-300">
+        Your account does not hold Laboratory access permissions (`{PERMISSIONS.LABORATORY_READ}`).
+      </div>
+    );
+  }
+
+  if (loading) {
+    return <LoadingPanel label="Loading laboratory patients & diagnostic requests..." />;
+  }
+
+  if (error) {
+    return <ErrorRetryPanel message={error} onRetry={loadLabData} />;
+  }
+
+  const facilityHeading = profile?.pharmacyName || 'Pharmacy Clinical Laboratory';
 
   return (
     <div className="space-y-6">
@@ -319,39 +394,47 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
         <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
           <ShieldAlert className="h-4 w-4 text-[#396BA4] dark:text-sky-400 shrink-0" />
           <span>
-            Patient records and laboratory diagnostics are restricted to authorized Pharmacy Admin sessions only.
+            Patient records and laboratory diagnostics are restricted to authorized Pharmacy sessions only.
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPatientModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1628] hover:border-[#1E396A] dark:hover:border-sky-400 text-xs font-semibold text-[#1E396A] dark:text-sky-300"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Register Patient
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRequestForm({
-                patientId: state.patients[0]?.id || '',
-                testName: 'Complete Blood Count (CBC)',
-                testCategory: 'Hematology',
-              });
-              setRequestModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Test Request
-          </button>
-        </div>
+        {canManageLab && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPatientModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1628] hover:border-[#1E396A] dark:hover:border-sky-400 text-xs font-semibold text-[#1E396A] dark:text-sky-300"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Register Patient
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRequestForm({
+                  patientId: patients[0]?.id || '',
+                  testName: 'Complete Blood Count (CBC)',
+                  testCategory: 'Hematology',
+                  requestedByClinician: '',
+                });
+                setRequestModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Test Request
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Mandatory 3 Lab KPIs */}
+      {/* 3 Lab KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <KpiCard label="Total Laboratory Requests" value={totalRequests} tone="navy" />
+        <KpiCard
+          label="Total Laboratory Requests"
+          value={totalRequests}
+          tone="navy"
+          icon={<FlaskConical className="h-5 w-5" />}
+        />
         <KpiCard label="Answered Requests" value={answeredCount} tone="success" />
         <KpiCard label="Pending Requests" value={pendingCount} tone="warning" />
       </div>
@@ -378,7 +461,7 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
           }`}
         >
-          Registered Patients ({state.patients.length})
+          Registered Patients ({patients.length})
         </button>
       </div>
 
@@ -388,8 +471,9 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
           columns={requestColumns}
           keyExtractor={(r) => r.id}
           searchPlaceholder="Search request #, patient name, test..."
+          emptyMessage="No laboratory test requests recorded yet."
           searchFilter={(r, q) =>
-            r.requestNo.toLowerCase().includes(q) ||
+            r.requestNumber.toLowerCase().includes(q) ||
             r.patientName.toLowerCase().includes(q) ||
             r.testName.toLowerCase().includes(q)
           }
@@ -414,10 +498,11 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
         />
       ) : (
         <DataTable
-          data={state.patients}
+          data={patients}
           columns={patientColumns}
           keyExtractor={(p) => p.id}
           searchPlaceholder="Search patient ID, name, phone..."
+          emptyMessage="No laboratory patients registered yet."
           searchFilter={(p, q) =>
             p.patientCode.toLowerCase().includes(q) ||
             p.fullName.toLowerCase().includes(q) ||
@@ -443,28 +528,39 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             </button>
             <button
               type="button"
-              disabled={!patientForm.fullName.trim() || !patientForm.phone.trim()}
-              onClick={() => {
-                const pat = registerPatient({
-                  fullName: patientForm.fullName.trim(),
-                  age: Number(patientForm.age) || 25,
-                  gender: patientForm.gender,
-                  phone: patientForm.phone.trim(),
-                  address: patientForm.address.trim() || 'Mogadishu',
-                });
-                onToast(`Registered patient ${pat.fullName} (${pat.patientCode}).`);
-                setPatientModalOpen(false);
-                setPatientForm({
-                  fullName: '',
-                  age: '30',
-                  gender: 'Female',
-                  phone: '',
-                  address: '',
-                });
+              disabled={!patientForm.fullName.trim() || !patientForm.phone.trim() || submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                try {
+                  const pat = await laboratoryService.createPatient({
+                    fullName: patientForm.fullName.trim(),
+                    age: Number(patientForm.age) || 25,
+                    gender: patientForm.gender,
+                    phone: patientForm.phone.trim(),
+                    notes: patientForm.notes.trim() || null,
+                  });
+                  onToast(`Registered patient ${pat.fullName} (${pat.patientCode}).`);
+                  setPatientModalOpen(false);
+                  setPatientForm({
+                    fullName: '',
+                    age: '30',
+                    gender: 'Female',
+                    phone: '',
+                    notes: '',
+                  });
+                  await loadLabData();
+                } catch (err) {
+                  onToast(
+                    err instanceof ApiError ? err.message : 'Unable to register patient.',
+                    'error'
+                  );
+                } finally {
+                  setSubmitting(false);
+                }
               }}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Register Patient
+              {submitting ? 'Registering...' : 'Register Patient'}
             </button>
           </>
         }
@@ -478,22 +574,26 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               type="text"
               value={patientForm.fullName}
               onChange={(e) => setPatientForm({ ...patientForm, fullName: e.target.value })}
-              placeholder="e.g. Halima Mohamed Nur"
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              placeholder="Full legal name"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Age</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Age
+              </label>
               <input
                 type="number"
                 value={patientForm.age}
                 onChange={(e) => setPatientForm({ ...patientForm, age: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Gender</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Gender
+              </label>
               <select
                 value={patientForm.gender}
                 onChange={(e) =>
@@ -502,7 +602,7 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
                     gender: e.target.value as 'Male' | 'Female',
                   })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               >
                 <option value="Female">Female</option>
                 <option value="Male">Male</option>
@@ -517,17 +617,19 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               type="tel"
               value={patientForm.phone}
               onChange={(e) => setPatientForm({ ...patientForm, phone: e.target.value })}
-              placeholder="+252 61 ..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              placeholder="+252..."
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Address</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Address / Clinical Notes
+            </label>
             <input
               type="text"
-              value={patientForm.address}
-              onChange={(e) => setPatientForm({ ...patientForm, address: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              value={patientForm.notes}
+              onChange={(e) => setPatientForm({ ...patientForm, notes: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
         </div>
@@ -550,15 +652,31 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             </button>
             <button
               type="button"
-              disabled={!requestForm.patientId || !requestForm.testName.trim()}
-              onClick={() => {
-                const req = createLabRequest(requestForm);
-                onToast(`Created lab request ${req.requestNo} for ${req.patientName}.`);
-                setRequestModalOpen(false);
+              disabled={!requestForm.patientId || !requestForm.testName.trim() || submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                try {
+                  const req = await laboratoryService.registerTest({
+                    patientId: requestForm.patientId,
+                    testName: requestForm.testName.trim(),
+                    testCategory: requestForm.testCategory,
+                    requestedByClinician: requestForm.requestedByClinician.trim() || null,
+                  });
+                  onToast(`Created lab request ${req.requestNumber} for ${req.patientName}.`);
+                  setRequestModalOpen(false);
+                  await loadLabData();
+                } catch (err) {
+                  onToast(
+                    err instanceof ApiError ? err.message : 'Unable to create test request.',
+                    'error'
+                  );
+                } finally {
+                  setSubmitting(false);
+                }
               }}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Submit Request
+              {submitting ? 'Submitting...' : 'Submit Request'}
             </button>
           </>
         }
@@ -571,9 +689,10 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             <select
               value={requestForm.patientId}
               onChange={(e) => setRequestForm({ ...requestForm, patientId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             >
-              {state.patients.map((p) => (
+              {patients.length === 0 && <option value="">Register a patient first...</option>}
+              {patients.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.fullName} ({p.patientCode})
                 </option>
@@ -588,23 +707,39 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               type="text"
               value={requestForm.testName}
               onChange={(e) => setRequestForm({ ...requestForm, testName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Test Category
-            </label>
-            <select
-              value={requestForm.testCategory}
-              onChange={(e) => setRequestForm({ ...requestForm, testCategory: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-            >
-              <option value="Hematology">Hematology</option>
-              <option value="Clinical Chemistry">Clinical Chemistry</option>
-              <option value="Microbiology">Microbiology</option>
-              <option value="Immunology">Immunology</option>
-            </select>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Test Category
+              </label>
+              <select
+                value={requestForm.testCategory}
+                onChange={(e) => setRequestForm({ ...requestForm, testCategory: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              >
+                <option value="Hematology">Hematology</option>
+                <option value="Clinical Chemistry">Clinical Chemistry</option>
+                <option value="Microbiology">Microbiology</option>
+                <option value="Immunology">Immunology</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Ordering Clinician
+              </label>
+              <input
+                type="text"
+                value={requestForm.requestedByClinician}
+                onChange={(e) =>
+                  setRequestForm({ ...requestForm, requestedByClinician: e.target.value })
+                }
+                placeholder="Optional"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
           </div>
         </div>
       </Modal>
@@ -616,7 +751,7 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
         title="Enter Laboratory Test Results"
         subtitle={
           resultModalReq
-            ? `${resultModalReq.requestNo} · ${resultModalReq.patientName} · ${resultModalReq.testName}`
+            ? `${resultModalReq.requestNumber} · ${resultModalReq.patientName} · ${resultModalReq.testName}`
             : ''
         }
         maxWidthClass="max-w-lg"
@@ -631,20 +766,35 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             </button>
             <button
               type="button"
-              disabled={!resultForm.resultValues.trim() || !resultForm.resultSummary.trim()}
-              onClick={() => {
-                if (resultModalReq) {
-                  submitLabResult({
-                    requestId: resultModalReq.id,
-                    ...resultForm,
+              disabled={
+                !resultForm.resultValues.trim() || !resultForm.resultSummary.trim() || submitting
+              }
+              onClick={async () => {
+                if (!resultModalReq) return;
+                setSubmitting(true);
+                try {
+                  const updated = await laboratoryService.recordResults(resultModalReq.id, {
+                    resultValues: resultForm.resultValues.trim(),
+                    resultSummary: resultForm.resultSummary.trim(),
+                    referenceRange: resultForm.referenceRange.trim() || null,
+                    clinicalNotes: resultForm.clinicalNotes.trim() || null,
                   });
-                  onToast(`Results saved for ${resultModalReq.requestNo}. Status set to Answered.`);
+                  await laboratoryService.generateReport(updated.id);
+                  onToast(`Results saved and report generated for ${updated.requestNumber}.`);
                   setResultModalReq(null);
+                  await loadLabData();
+                } catch (err) {
+                  onToast(
+                    err instanceof ApiError ? err.message : 'Unable to save laboratory results.',
+                    'error'
+                  );
+                } finally {
+                  setSubmitting(false);
                 }
               }}
               className="px-4 py-2 rounded-lg bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
             >
-              Save &amp; Generate Report
+              {submitting ? 'Saving...' : 'Save & Generate Report'}
             </button>
           </>
         }
@@ -658,8 +808,20 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               type="text"
               value={resultForm.resultValues}
               onChange={(e) => setResultForm({ ...resultForm, resultValues: e.target.value })}
-              placeholder="e.g. Malaria RDT: Negative | WBC: 6.2 x10^9/L"
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+              placeholder="e.g. WBC: 6.2 x10^9/L | Hgb: 13.4 g/dL"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#0D1628] dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Reference Range
+            </label>
+            <input
+              type="text"
+              value={resultForm.referenceRange}
+              onChange={(e) => setResultForm({ ...resultForm, referenceRange: e.target.value })}
+              placeholder="Optional standard clinical range"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
           <div>
@@ -671,7 +833,7 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               value={resultForm.resultSummary}
               onChange={(e) => setResultForm({ ...resultForm, resultSummary: e.target.value })}
               placeholder="Clinical summary of findings..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
           <div>
@@ -683,21 +845,34 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
               value={resultForm.clinicalNotes}
               onChange={(e) => setResultForm({ ...resultForm, clinicalNotes: e.target.value })}
               placeholder="Recommended follow-up or pharmacist notes..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
         </div>
       </Modal>
 
-      {/* Professional Lab Report & WhatsApp Delivery Simulation Modal */}
+      {/* Official Lab Report & WhatsApp Delivery Modal */}
       <Modal
-        open={reportModalReq !== null}
-        onClose={() => setReportModalReq(null)}
+        open={reportTest !== null}
+        onClose={() => {
+          setReportTest(null);
+          setReportPreview(null);
+        }}
         title="Official Laboratory Report"
-        subtitle={reportModalReq ? `${reportModalReq.requestNo} · ${reportModalReq.patientName}` : ''}
+        subtitle={reportTest ? `${reportTest.requestNumber} · ${reportTest.patientName}` : ''}
         maxWidthClass="max-w-2xl"
         footer={
           <>
+            {reportPreview?.reportFileId && (
+              <button
+                type="button"
+                onClick={handleDownloadReportFile}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-[#1E396A] dark:text-sky-300 bg-white dark:bg-[#0D1628]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Report
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}
@@ -708,7 +883,10 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
             </button>
             <button
               type="button"
-              onClick={() => setReportModalReq(null)}
+              onClick={() => {
+                setReportTest(null);
+                setReportPreview(null);
+              }}
               className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold"
             >
               Close
@@ -716,10 +894,11 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
           </>
         }
       >
-        {reportModalReq && (() => {
-          const liveReq =
-            state.labRequests.find((r) => r.id === reportModalReq.id) || reportModalReq;
-          return (
+        {loadingReport ? (
+          <LoadingPanel label="Loading laboratory report..." />
+        ) : (
+          reportTest &&
+          reportPreview && (
             <div className="space-y-5">
               {/* Printable Report Document */}
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-5 bg-white dark:bg-[#0D1628] print:bg-white print:text-slate-900 space-y-4">
@@ -727,16 +906,20 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
                   <div>
                     <Logo className="h-16 sm:h-20" />
                     <p className="mt-2 text-xs font-bold text-[#1E396A] dark:text-white">
-                      Al-Shifa Modern Pharmacy · Clinical Laboratory Unit
+                      {facilityHeading} · Clinical Laboratory Unit
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Maka Al-Mukarama Road, Hodan · Mogadishu
-                    </p>
+                    {(profile?.address || profile?.city) && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {[profile.address, profile.city].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </div>
                   <div className="text-right text-xs">
-                    <p className="font-mono font-bold text-[#1E396A] dark:text-sky-300">{liveReq.requestNo}</p>
+                    <p className="font-mono font-bold text-[#1E396A] dark:text-sky-300">
+                      {reportPreview.requestNumber}
+                    </p>
                     <p className="text-slate-500 dark:text-slate-400 tabular-nums">
-                      Report Date: {liveReq.resultDate || liveReq.requestDate}
+                      Generated: {reportPreview.generatedAtUtc.slice(0, 10)}
                     </p>
                   </div>
                 </div>
@@ -744,21 +927,28 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
                 <div className="grid sm:grid-cols-2 gap-3 text-xs bg-[#F4F6F9] dark:bg-[#111B2E] p-3.5 rounded-lg">
                   <div>
                     <span className="text-slate-500 dark:text-slate-400">Patient Name: </span>
-                    <span className="font-semibold text-slate-900 dark:text-white">{liveReq.patientName}</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {reportPreview.patientName} ({reportPreview.patientCode})
+                    </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400">Contact: </span>
+                    <span className="text-slate-500 dark:text-slate-400">Demographics &amp; Contact: </span>
                     <span className="font-semibold text-slate-900 dark:text-white tabular-nums">
-                      {liveReq.patientPhone}
+                      {reportPreview.patientAge}y · {reportPreview.patientGender} ·{' '}
+                      {reportPreview.patientPhone}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500 dark:text-slate-400">Test Name: </span>
-                    <span className="font-semibold text-[#1E396A] dark:text-sky-300">{liveReq.testName}</span>
+                    <span className="font-semibold text-[#1E396A] dark:text-sky-300">
+                      {reportPreview.testName}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500 dark:text-slate-400">Category: </span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{liveReq.testCategory}</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {reportPreview.testCategory}
+                    </span>
                   </div>
                 </div>
 
@@ -766,101 +956,107 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
                   <div>
                     <p className="font-semibold text-slate-700 dark:text-slate-300">Measured Values</p>
                     <p className="mt-1 p-3 rounded-lg border border-slate-200 dark:border-slate-700 font-mono text-[#1E396A] dark:text-sky-300 bg-slate-50 dark:bg-[#111B2E]">
-                      {liveReq.resultValues}
+                      {reportPreview.resultValues}
                     </p>
                   </div>
+                  {reportPreview.referenceRange && (
+                    <div>
+                      <p className="font-semibold text-slate-700 dark:text-slate-300">Reference Range</p>
+                      <p className="mt-1 text-slate-700 dark:text-slate-200">
+                        {reportPreview.referenceRange}
+                      </p>
+                    </div>
+                  )}
                   <div>
                     <p className="font-semibold text-slate-700 dark:text-slate-300">Diagnostic Summary</p>
-                    <p className="mt-1 text-slate-700 dark:text-slate-200 leading-relaxed">{liveReq.resultSummary}</p>
+                    <p className="mt-1 text-slate-700 dark:text-slate-200 leading-relaxed">
+                      {reportPreview.resultSummary}
+                    </p>
                   </div>
-                  {liveReq.clinicalNotes && (
+                  {reportPreview.clinicalNotes && (
                     <div>
                       <p className="font-semibold text-slate-700 dark:text-slate-300">Clinical Notes</p>
-                      <p className="mt-1 text-slate-600 dark:text-slate-300">{liveReq.clinicalNotes}</p>
+                      <p className="mt-1 text-slate-600 dark:text-slate-300">
+                        {reportPreview.clinicalNotes}
+                      </p>
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* WhatsApp Delivery Simulation Panel */}
+              {/* WhatsApp Delivery Panel */}
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-[#F4F6F9] dark:bg-[#0D1628] space-y-3 no-print">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <MessageSquare className="h-4 w-4 text-[#16A34A] dark:text-emerald-400" />
                     <span className="text-xs font-bold text-[#1E396A] dark:text-white">
-                      WhatsApp Report Delivery Simulation
+                      WhatsApp Report Delivery
                     </span>
                   </div>
                   <StatusLabel
-                    label={
-                      liveReq.whatsappStatus === 'Delivered'
-                        ? `Delivered (${liveReq.whatsappSentAt})`
-                        : liveReq.whatsappStatus === 'Failed'
-                        ? `Delivery Failed (${liveReq.whatsappSentAt})`
-                        : 'Not Sent'
-                    }
+                    label={reportTest.whatsAppDeliveryStatus}
                     tone={
-                      liveReq.whatsappStatus === 'Delivered'
+                      reportTest.whatsAppDeliveryStatus === 'Delivered' ||
+                      reportTest.whatsAppDeliveryStatus === 'Sent'
                         ? 'success'
-                        : liveReq.whatsappStatus === 'Failed'
+                        : reportTest.whatsAppDeliveryStatus === 'Failed'
                         ? 'error'
                         : 'neutral'
                     }
                   />
                 </div>
 
-                <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Simulate sending this laboratory report PDF summary to {liveReq.patientPhone} (no real WhatsApp message is transmitted).
-                </p>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      simulateWhatsappDelivery(liveReq.id, true);
-                      onToast(`Simulated WhatsApp report delivered to ${liveReq.patientName}.`);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-semibold"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Send Report via WhatsApp (Simulate Success)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      simulateWhatsappDelivery(liveReq.id, false);
-                      onToast(`Simulated WhatsApp delivery failure for ${liveReq.requestNo}.`);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#111B2E] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 text-xs font-semibold"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Simulate Delivery Failure
-                  </button>
-                </div>
+                {canManageLab && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="tel"
+                      value={whatsAppPhoneOverride}
+                      onChange={(e) => setWhatsAppPhoneOverride(e.target.value)}
+                      placeholder="Recipient WhatsApp number"
+                      className="flex-1 min-w-[180px] px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#111B2E] dark:text-white tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      disabled={sharingWhatsApp}
+                      onClick={handleShareWhatsApp}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {sharingWhatsApp ? 'Sending...' : 'Send Report via WhatsApp'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
-          );
-        })()}
+          )
+        )}
       </Modal>
 
       {/* View Pending Lab Request Details Modal */}
       <Modal
         open={viewingRequest !== null}
         onClose={() => setViewingRequest(null)}
-        title={`Lab Request — ${viewingRequest?.requestNo || ''}`}
-        subtitle={viewingRequest ? `${viewingRequest.patientName} · ${viewingRequest.testCategory}` : ''}
+        title={`Lab Request — ${viewingRequest?.requestNumber || ''}`}
+        subtitle={
+          viewingRequest ? `${viewingRequest.patientName} · ${viewingRequest.testCategory}` : ''
+        }
         maxWidthClass="max-w-lg"
         footer={
           viewingRequest && (
             <>
-              {viewingRequest.status === 'Pending' && (
+              {canManageLab && viewingRequest.status === 'Pending' && (
                 <button
                   type="button"
                   onClick={() => {
                     const target = viewingRequest;
                     setViewingRequest(null);
                     setResultModalReq(target);
-                    setResultForm({ resultValues: '', resultSummary: '', clinicalNotes: '' });
+                    setResultForm({
+                      resultValues: '',
+                      resultSummary: '',
+                      referenceRange: '',
+                      clinicalNotes: '',
+                    });
                   }}
                   className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
                 >
@@ -881,377 +1077,94 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({ onToast }) =
         {viewingRequest && (
           <div className="space-y-4 text-xs">
             <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <span className="font-semibold text-slate-700 dark:text-slate-200">{viewingRequest.testName}</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {viewingRequest.testName}
+              </span>
               <StatusLabel label={viewingRequest.status} />
             </div>
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Patient</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{viewingRequest.patientName}</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {viewingRequest.patientName}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 dark:text-slate-400">WhatsApp Contact</p>
-                <p className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">{viewingRequest.patientPhone}</p>
+                <p className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                  {viewingRequest.patientPhone}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Category</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">{viewingRequest.testCategory}</p>
+                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                  {viewingRequest.testCategory}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Request Date</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">{viewingRequest.requestDate}</p>
+                <p className="font-medium text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
+                  {viewingRequest.createdAtUtc.slice(0, 10)}
+                </p>
               </div>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Edit Lab Request Modal */}
-      <Modal
-        open={editingRequest !== null}
-        onClose={() => setEditingRequest(null)}
-        title={`Edit Lab Request — ${editingRequest?.requestNo || ''}`}
-        maxWidthClass="max-w-lg"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditingRequest(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={!editRequestForm.testName.trim()}
-              onClick={() => {
-                if (!editingRequest) return;
-                updateLabRequest(editingRequest.id, {
-                  patientId: editRequestForm.patientId,
-                  testName: editRequestForm.testName.trim(),
-                  testCategory: editRequestForm.testCategory,
-                  status: editRequestForm.status,
-                  resultValues: editRequestForm.resultValues.trim() || undefined,
-                  resultSummary: editRequestForm.resultSummary.trim() || undefined,
-                  clinicalNotes: editRequestForm.clinicalNotes.trim() || undefined,
-                });
-                onToast(`Updated laboratory request ${editingRequest.requestNo}.`);
-                setEditingRequest(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              Save Changes
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Patient
-            </label>
-            <select
-              value={editRequestForm.patientId}
-              onChange={(e) => setEditRequestForm({ ...editRequestForm, patientId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            >
-              {state.patients.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullName} ({p.patientCode})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Test Name *
-              </label>
-              <input
-                type="text"
-                value={editRequestForm.testName}
-                onChange={(e) => setEditRequestForm({ ...editRequestForm, testName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Category
-              </label>
-              <select
-                value={editRequestForm.testCategory}
-                onChange={(e) => setEditRequestForm({ ...editRequestForm, testCategory: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Hematology">Hematology</option>
-                <option value="Clinical Chemistry">Clinical Chemistry</option>
-                <option value="Microbiology">Microbiology</option>
-                <option value="Immunology">Immunology</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Lab Status
-            </label>
-            <select
-              value={editRequestForm.status}
-              onChange={(e) =>
-                setEditRequestForm({
-                  ...editRequestForm,
-                  status: e.target.value as 'Pending' | 'Answered',
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            >
-              <option value="Pending">Pending</option>
-              <option value="Answered">Answered</option>
-            </select>
-          </div>
-          {editRequestForm.status === 'Answered' && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Measured Test Values
-                </label>
-                <input
-                  type="text"
-                  value={editRequestForm.resultValues}
-                  onChange={(e) =>
-                    setEditRequestForm({ ...editRequestForm, resultValues: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#0D1628] dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Result Summary
-                </label>
-                <textarea
-                  rows={2}
-                  value={editRequestForm.resultSummary}
-                  onChange={(e) =>
-                    setEditRequestForm({ ...editRequestForm, resultSummary: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Clinical Notes
-                </label>
-                <textarea
-                  rows={2}
-                  value={editRequestForm.clinicalNotes}
-                  onChange={(e) =>
-                    setEditRequestForm({ ...editRequestForm, clinicalNotes: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-                />
-              </div>
-            </>
-          )}
-        </div>
-      </Modal>
-
-      {/* View Patient Profile Modal */}
+      {/* View Patient Details Modal */}
       <Modal
         open={viewingPatient !== null}
         onClose={() => setViewingPatient(null)}
         title={viewingPatient?.fullName || 'Patient Profile'}
-        subtitle={viewingPatient ? `${viewingPatient.patientCode} · Registered ${viewingPatient.registeredAt}` : ''}
+        subtitle={viewingPatient ? `${viewingPatient.patientCode} · ${viewingPatient.gender}` : ''}
         maxWidthClass="max-w-lg"
       >
-        {viewingPatient && (() => {
-          const patientTests = state.labRequests.filter((r) => r.patientId === viewingPatient.id);
-          return (
-            <div className="space-y-4 text-xs">
-              <div className="grid sm:grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-                <div>
-                  <p className="text-slate-500 dark:text-slate-400">Demographics</p>
-                  <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                    {viewingPatient.age} yrs · {viewingPatient.gender}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-500 dark:text-slate-400">WhatsApp Phone</p>
-                  <p className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                    {viewingPatient.phone}
-                  </p>
-                </div>
-                <div className="sm:col-span-2">
-                  <p className="text-slate-500 dark:text-slate-400">Address</p>
-                  <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                    {viewingPatient.address}
-                  </p>
-                </div>
-              </div>
-              <div>
-                <p className="font-semibold text-[#1E396A] dark:text-white mb-2">
-                  Laboratory History ({patientTests.length})
-                </p>
-                {patientTests.length === 0 ? (
-                  <p className="text-slate-500 dark:text-slate-400">No laboratory requests recorded for this patient.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {patientTests.map((t) => (
-                      <div
-                        key={t.id}
-                        className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between"
-                      >
-                        <div>
-                          <p className="font-semibold text-slate-900 dark:text-white">{t.testName}</p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {t.requestNo} · {t.requestDate}
-                          </p>
-                        </div>
-                        <StatusLabel label={t.status} />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-      </Modal>
-
-      {/* Edit Patient Modal */}
-      <Modal
-        open={editingPatient !== null}
-        onClose={() => setEditingPatient(null)}
-        title={`Edit Patient — ${editingPatient?.patientCode || ''}`}
-        maxWidthClass="max-w-lg"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditingPatient(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={!editPatientForm.fullName.trim() || !editPatientForm.phone.trim()}
-              onClick={() => {
-                if (!editingPatient) return;
-                updatePatient(editingPatient.id, {
-                  fullName: editPatientForm.fullName.trim(),
-                  age: Number(editPatientForm.age) || 25,
-                  gender: editPatientForm.gender,
-                  phone: editPatientForm.phone.trim(),
-                  address: editPatientForm.address.trim() || 'Mogadishu',
-                });
-                onToast(`Updated patient profile for ${editPatientForm.fullName.trim()}.`);
-                setEditingPatient(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              Save Changes
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Patient Full Name *
-            </label>
-            <input
-              type="text"
-              value={editPatientForm.fullName}
-              onChange={(e) => setEditPatientForm({ ...editPatientForm, fullName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
+        {viewingPatient && (
+          <div className="grid sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Age</label>
-              <input
-                type="number"
-                value={editPatientForm.age}
-                onChange={(e) => setEditPatientForm({ ...editPatientForm, age: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums bg-white dark:bg-[#0D1628] dark:text-white"
-              />
+              <p className="text-slate-500 dark:text-slate-400">Age / Gender</p>
+              <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                {viewingPatient.age} yrs · {viewingPatient.gender}
+              </p>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Gender</label>
-              <select
-                value={editPatientForm.gender}
-                onChange={(e) =>
-                  setEditPatientForm({
-                    ...editPatientForm,
-                    gender: e.target.value as 'Male' | 'Female',
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Female">Female</option>
-                <option value="Male">Male</option>
-              </select>
+              <p className="text-slate-500 dark:text-slate-400">Phone / WhatsApp</p>
+              <p className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {viewingPatient.phone}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
+              <p className="text-slate-500 dark:text-slate-400">Notes / Address</p>
+              <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                {viewingPatient.notes || '—'}
+              </p>
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Phone / WhatsApp *
-            </label>
-            <input
-              type="tel"
-              value={editPatientForm.phone}
-              onChange={(e) => setEditPatientForm({ ...editPatientForm, phone: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Address</label>
-            <input
-              type="text"
-              value={editPatientForm.address}
-              onChange={(e) => setEditPatientForm({ ...editPatientForm, address: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-        </div>
+        )}
       </Modal>
-
-      <DeleteConfirmModal
-        open={deleteTargetRequest !== null}
-        onClose={() => setDeleteTargetRequest(null)}
-        title="Archive & Delete Lab Request"
-        recordType="Laboratory Request"
-        recordLabel={
-          deleteTargetRequest
-            ? `${deleteTargetRequest.requestNo} · ${deleteTargetRequest.patientName} (${deleteTargetRequest.testName})`
-            : ''
-        }
-        isSoftDelete
-        warningMessage="Clinical diagnostic records are archived for medical compliance before removal from the active lab queue."
-        onConfirm={() => {
-          if (!deleteTargetRequest) return;
-          const res = deleteLabRequest(deleteTargetRequest.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetRequest(null);
-        }}
-      />
 
       <DeleteConfirmModal
         open={deleteTargetPatient !== null}
         onClose={() => setDeleteTargetPatient(null)}
-        title="Archive & Delete Patient Record"
+        title="Archive Laboratory Patient"
         recordType="Laboratory Patient"
         recordLabel={
           deleteTargetPatient
             ? `${deleteTargetPatient.patientCode} · ${deleteTargetPatient.fullName}`
             : ''
         }
-        isSoftDelete
-        warningMessage="Archiving this patient removes their profile and linked laboratory requests from active queues while preserving a clinical archive snapshot."
-        onConfirm={() => {
+        warningMessage="Removing this patient archives their profile from active diagnostic registration."
+        onConfirm={async () => {
           if (!deleteTargetPatient) return;
-          const res = deletePatient(deleteTargetPatient.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetPatient(null);
+          try {
+            await laboratoryService.deletePatient(deleteTargetPatient.id);
+            onToast(`Archived patient ${deleteTargetPatient.fullName}.`);
+            setDeleteTargetPatient(null);
+            await loadLabData();
+          } catch (err) {
+            onToast(err instanceof ApiError ? err.message : 'Unable to archive patient.', 'error');
+          }
         }}
       />
     </div>

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.Common</AssemblyName>
+    <RootNamespace>eClinic.Common</RootNamespace>
+  </PropertyGroup>
+</Project>

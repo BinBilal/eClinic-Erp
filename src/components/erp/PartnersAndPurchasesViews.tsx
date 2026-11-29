@@ -1,17 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { Edit3, Eye, Plus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, CreditCard, Edit3, Eye, Plus, Trash2 } from 'lucide-react';
+import { ApiError } from '../../core/api/apiClient';
+import { customersService, productsService, purchasingService } from '../../core/api/services';
+import type {
+  CustomerDto,
+  CustomerTransactionDto,
+  ProductDto,
+  PurchaseOrderDto,
+  PurchaseOrderItemRequest,
+  SupplierDto,
+} from '../../core/api/services/types';
+import { useAuth } from '../../core/auth/AuthContext';
+import { PERMISSIONS } from '../../core/permissions/permissions';
+import { TenantScope } from '../../types/erp';
+import { ErrorRetryPanel, LoadingPanel } from '../ui/AsyncState';
 import { ColumnDef, DataTable } from '../ui/DataTable';
 import { DeleteConfirmModal } from '../ui/DeleteConfirmModal';
 import { Modal } from '../ui/Modal';
 import { StatusLabel } from '../ui/StatusLabel';
-import { useDemoStore } from '../../store/demoStore';
-import {
-  CustomerRecord,
-  PurchaseItem,
-  PurchaseRecord,
-  SupplierRecord,
-  TenantScope,
-} from '../../types/erp';
 
 interface ScopeProps {
   tenantScope: TenantScope;
@@ -19,86 +25,162 @@ interface ScopeProps {
 }
 
 export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => {
-  const { state, addCustomer, updateCustomer, deleteCustomer } = useDemoStore();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<CustomerRecord | null>(null);
-  const [viewing, setViewing] = useState<CustomerRecord | null>(null);
-  const [deletingCustomer, setDeletingCustomer] = useState<CustomerRecord | null>(null);
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.CUSTOMERS_MANAGE);
 
-  const scopedCustomers = useMemo(
-    () => state.customers.filter((c) => c.tenantScope === tenantScope),
-    [state.customers, tenantScope]
-  );
+  const [customers, setCustomers] = useState<CustomerDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<CustomerDto | null>(null);
+  const [viewing, setViewing] = useState<CustomerDto | null>(null);
+  const [transactions, setTransactions] = useState<CustomerTransactionDto[]>([]);
+  const [txLoading, setTxLoading] = useState(false);
+  const [deletingCustomer, setDeletingCustomer] = useState<CustomerDto | null>(null);
+
+  const [paymentModalCustomer, setPaymentModalCustomer] = useState<CustomerDto | null>(null);
+  const [paymentForm, setPaymentForm] = useState({ amount: '', referenceNumber: '', notes: '' });
 
   const [form, setForm] = useState({
-    name: '',
+    fullName: '',
     phone: '',
     email: '',
     address: '',
-    customerType: (tenantScope === 'pharmacy' ? 'Individual' : 'Pharmacy') as CustomerRecord['customerType'],
-    balanceReceivable: '0',
+    customerType: tenantScope === 'pharmacy' ? 'Individual' : 'Pharmacy',
+    isActive: true,
   });
+
+  const loadCustomers = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const page = await customersService.list({ page: 1, pageSize: 200 });
+      setCustomers(page.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load customers.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCustomers();
+  }, [loadCustomers]);
 
   const openAdd = () => {
     setEditing(null);
     setForm({
-      name: '',
+      fullName: '',
       phone: '',
       email: '',
       address: '',
       customerType: tenantScope === 'pharmacy' ? 'Individual' : 'Pharmacy',
-      balanceReceivable: '0',
+      isActive: true,
     });
     setModalOpen(true);
   };
 
-  const openEdit = (c: CustomerRecord) => {
+  const openEdit = (c: CustomerDto) => {
     setEditing(c);
     setForm({
-      name: c.name,
+      fullName: c.fullName,
       phone: c.phone,
       email: c.email,
       address: c.address,
       customerType: c.customerType,
-      balanceReceivable: String(c.balanceReceivable),
+      isActive: c.isActive,
     });
     setModalOpen(true);
   };
 
-  const handleSave = () => {
-    if (!form.name.trim()) return;
-    if (editing) {
-      updateCustomer(editing.id, {
-        ...form,
-        balanceReceivable: Number(form.balanceReceivable) || 0,
-      });
-      onToast(`Updated customer ${form.name}.`);
-    } else {
-      addCustomer({
-        ...form,
-        balanceReceivable: Number(form.balanceReceivable) || 0,
-        tenantScope,
-      });
-      onToast(`Added customer ${form.name}.`);
+  const openView = async (c: CustomerDto) => {
+    setViewing(c);
+    setTransactions([]);
+    setTxLoading(true);
+    try {
+      const txs = await customersService.getTransactions(c.id);
+      setTransactions(txs);
+    } catch {
+      setTransactions([]);
+    } finally {
+      setTxLoading(false);
     }
-    setModalOpen(false);
   };
 
-  const columns: ColumnDef<CustomerRecord>[] = [
+  const handleSave = async () => {
+    if (!form.fullName.trim() || !form.phone.trim()) return;
+    setSaving(true);
+    try {
+      if (editing) {
+        await customersService.update(editing.id, {
+          fullName: form.fullName.trim(),
+          customerType: form.customerType,
+          phone: form.phone.trim(),
+          email: form.email.trim() || null,
+          address: form.address.trim() || null,
+          isActive: form.isActive,
+        });
+        onToast(`Updated customer ${form.fullName.trim()}.`);
+      } else {
+        await customersService.create({
+          fullName: form.fullName.trim(),
+          customerType: form.customerType,
+          phone: form.phone.trim(),
+          email: form.email.trim() || null,
+          address: form.address.trim() || null,
+        });
+        onToast(`Added customer ${form.fullName.trim()}.`);
+      }
+      setModalOpen(false);
+      await loadCustomers();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to save customer.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRecordPayment = async () => {
+    if (!paymentModalCustomer || !(Number(paymentForm.amount) > 0) || !paymentForm.referenceNumber.trim()) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await customersService.recordPayment(paymentModalCustomer.id, {
+        amount: Number(paymentForm.amount),
+        referenceNumber: paymentForm.referenceNumber.trim(),
+        notes: paymentForm.notes.trim() || null,
+      });
+      onToast(`Recorded customer payment ($${Number(paymentForm.amount).toFixed(2)}).`);
+      setPaymentModalCustomer(null);
+      setPaymentForm({ amount: '', referenceNumber: '', notes: '' });
+      await loadCustomers();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to record payment.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: ColumnDef<CustomerDto>[] = [
     {
       key: 'name',
       header: tenantScope === 'pharmacy' ? 'Customer Name' : 'Business Client',
       render: (c) => (
         <div>
-          <p className="font-semibold text-slate-900 dark:text-white">{c.name}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{c.address}</p>
+          <p className="font-semibold text-slate-900 dark:text-white">{c.fullName}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{c.address || '—'}</p>
         </div>
       ),
     },
     {
       key: 'type',
       header: 'Type',
-      render: (c) => <span className="text-xs text-slate-700 dark:text-slate-300">{c.customerType}</span>,
+      render: (c) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">{c.customerType}</span>
+      ),
     },
     {
       key: 'contact',
@@ -106,7 +188,7 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       render: (c) => (
         <div className="text-xs">
           <p className="text-slate-800 dark:text-slate-200">{c.phone}</p>
-          <p className="text-slate-500 dark:text-slate-400">{c.email}</p>
+          <p className="text-slate-500 dark:text-slate-400">{c.email || '—'}</p>
         </div>
       ),
     },
@@ -144,32 +226,56 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
         <div className="inline-flex items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={() => setViewing(c)}
+            onClick={() => void openView(c)}
             className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="View history"
+            title="View transactions"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => openEdit(c)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit customer"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingCustomer(c)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete customer"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canManage && c.balanceReceivable > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentModalCustomer(c);
+                setPaymentForm({
+                  amount: String(c.balanceReceivable),
+                  referenceNumber: `PAY-${Date.now().toString().slice(-6)}`,
+                  notes: '',
+                });
+              }}
+              className="p-1.5 rounded-md border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-[#0D1628] text-[#16A34A] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+              title="Record receivable payment"
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => openEdit(c)}
+                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                title="Edit customer"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingCustomer(c)}
+                className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+                title="Archive customer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       ),
     },
   ];
+
+  if (loading) return <LoadingPanel message="Loading customer directory..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadCustomers()} />;
 
   return (
     <div className="space-y-4">
@@ -179,26 +285,29 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
             ? 'Manage retail customers, partner clinics, and transaction history.'
             : 'Manage wholesale B2B clients (hospitals, clinics, pharmacies) and credit receivables.'}
         </p>
-        <button
-          type="button"
-          onClick={openAdd}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          Add Customer
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openAdd}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            Add Customer
+          </button>
+        )}
       </div>
 
       <DataTable
-        data={scopedCustomers}
+        data={customers}
         columns={columns}
         keyExtractor={(c) => c.id}
         searchPlaceholder="Search customer name, phone, email..."
         searchFilter={(c, q) =>
-          c.name.toLowerCase().includes(q) ||
+          c.fullName.toLowerCase().includes(q) ||
           c.phone.toLowerCase().includes(q) ||
-          c.email.toLowerCase().includes(q)
+          (c.email || '').toLowerCase().includes(q)
         }
+        emptyMessage="No customers registered yet."
       />
 
       <Modal
@@ -217,36 +326,35 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
             </button>
             <button
               type="button"
-              disabled={!form.name.trim()}
-              onClick={handleSave}
+              disabled={saving || !form.fullName.trim() || !form.phone.trim()}
+              onClick={() => void handleSave()}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Save Customer
+              {saving ? 'Saving...' : 'Save Customer'}
             </button>
           </>
         }
       >
         <div className="space-y-3.5">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Full / Business Name *</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Full / Business Name *
+            </label>
             <input
               type="text"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              value={form.fullName}
+              onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Customer Type</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Customer Type
+              </label>
               <select
                 value={form.customerType}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    customerType: e.target.value as CustomerRecord['customerType'],
-                  })
-                }
+                onChange={(e) => setForm({ ...form, customerType: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
               >
                 <option value="Individual">Individual</option>
@@ -256,43 +364,102 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Phone *
+              </label>
               <input
                 type="tel"
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
               />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Email
+            </label>
             <input
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Address</label>
-            <input
-              type="text"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Receivable Balance ($)
+              Address
+            </label>
+            <input
+              type="text"
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Customer Payment Modal */}
+      <Modal
+        open={paymentModalCustomer !== null}
+        onClose={() => setPaymentModalCustomer(null)}
+        title="Record Customer Receivable Payment"
+        subtitle={paymentModalCustomer ? paymentModalCustomer.fullName : ''}
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPaymentModalCustomer(null)}
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || !(Number(paymentForm.amount) > 0) || !paymentForm.referenceNumber.trim()}
+              onClick={() => void handleRecordPayment()}
+              className="px-4 py-2 rounded-lg bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {saving ? 'Recording...' : 'Confirm Payment'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Amount ($) *
             </label>
             <input
               type="number"
               step="0.01"
-              value={form.balanceReceivable}
-              onChange={(e) => setForm({ ...form, balanceReceivable: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              value={paymentForm.amount}
+              onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Payment Reference *
+            </label>
+            <input
+              type="text"
+              value={paymentForm.referenceNumber}
+              onChange={(e) => setPaymentForm({ ...paymentForm, referenceNumber: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Notes
+            </label>
+            <input
+              type="text"
+              value={paymentForm.notes}
+              onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
         </div>
@@ -301,12 +468,12 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       <Modal
         open={viewing !== null}
         onClose={() => setViewing(null)}
-        title={viewing?.name || 'Customer Profile'}
+        title={viewing?.fullName || 'Customer Profile'}
         subtitle={viewing ? `${viewing.customerType} · ${viewing.phone}` : ''}
       >
         {viewing && (
           <div className="space-y-4 text-xs">
-            <div className="grid sm:grid-cols-3 gap-3">
+            <div className="grid sm:grid-cols-2 gap-3">
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
                 <p className="text-slate-500 dark:text-slate-400">Total Purchases</p>
                 <p className="text-base font-bold text-[#1E396A] dark:text-sky-300 tabular-nums mt-0.5">
@@ -319,73 +486,120 @@ export const CustomersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
                   ${viewing.balanceReceivable.toFixed(2)}
                 </p>
               </div>
-              <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-                <p className="text-slate-500 dark:text-slate-400">Last Transaction</p>
-                <p className="text-base font-bold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
-                  {viewing.lastPurchaseAt}
-                </p>
-              </div>
             </div>
             <div>
-              <p className="font-semibold text-[#1E396A] dark:text-white mb-2">Recent Invoices</p>
-              <div className="space-y-1.5">
-                {state.sales
-                  .filter((s) => s.customerId === viewing.id)
-                  .map((s) => (
+              <p className="font-semibold text-[#1E396A] dark:text-white mb-2">
+                Transaction History
+              </p>
+              {txLoading ? (
+                <p className="text-slate-400">Loading customer transactions...</p>
+              ) : transactions.length === 0 ? (
+                <p className="text-slate-400">No transactions recorded for this customer yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {transactions.map((t) => (
                     <div
-                      key={s.id}
-                      className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
+                      key={t.id}
+                      className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between gap-2"
                     >
-                      <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">{s.invoiceNo}</span>
-                      <span className="tabular-nums dark:text-slate-300">{s.date}</span>
-                      <span className="font-semibold tabular-nums dark:text-white">${s.total.toFixed(2)}</span>
-                      <StatusLabel label={s.paymentStatus} />
+                      <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">
+                        {t.referenceNumber}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.transactionType}</span>
+                      <span className="tabular-nums dark:text-slate-300">
+                        {new Date(t.occurredAtUtc).toLocaleDateString()}
+                      </span>
+                      <span className="font-semibold tabular-nums dark:text-white">
+                        ${t.amount.toFixed(2)}
+                      </span>
                     </div>
                   ))}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         )}
       </Modal>
+
       <DeleteConfirmModal
         open={deletingCustomer !== null}
         onClose={() => setDeletingCustomer(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deletingCustomer) return;
-          const res = deleteCustomer(deletingCustomer.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
+          try {
+            await customersService.delete(deletingCustomer.id);
+            onToast(`Archived customer ${deletingCustomer.fullName}.`);
+            await loadCustomers();
+          } catch (err) {
+            onToast(
+              err instanceof ApiError ? err.message : 'Unable to archive customer.',
+              'error'
+            );
+          }
         }}
         isSoftDelete
         recordType="customer"
-        recordLabel={deletingCustomer ? `${deletingCustomer.name} (${deletingCustomer.phone})` : ''}
-        warningMessage="Deleting this customer archives their profile from the active customer directory while preserving existing historical invoice records."
+        recordLabel={
+          deletingCustomer ? `${deletingCustomer.fullName} (${deletingCustomer.phone})` : ''
+        }
+        warningMessage="Archiving this customer removes them from active customer selection while preserving historical ledger records."
       />
     </div>
   );
 };
 
-export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => {
-  const { state, addSupplier, updateSupplier, deleteSupplier } = useDemoStore();
+export const SuppliersView: React.FC<ScopeProps> = ({ onToast }) => {
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.PURCHASING_MANAGE);
+
+  const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
+  const [orders, setOrders] = useState<PurchaseOrderDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingSupplier, setEditingSupplier] = useState<SupplierRecord | null>(null);
-  const [viewing, setViewing] = useState<SupplierRecord | null>(null);
-  const [deletingSupplier, setDeletingSupplier] = useState<SupplierRecord | null>(null);
+  const [editingSupplier, setEditingSupplier] = useState<SupplierDto | null>(null);
+  const [viewing, setViewing] = useState<SupplierDto | null>(null);
+  const [deletingSupplier, setDeletingSupplier] = useState<SupplierDto | null>(null);
+
   const [form, setForm] = useState({
     name: '',
     contactPerson: '',
     phone: '',
     email: '',
     address: '',
-    balancePayable: '0',
+    isActive: true,
   });
+
+  const loadSuppliers = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [supPage, poPage] = await Promise.all([
+        purchasingService.listSuppliers({ page: 1, pageSize: 200 }),
+        purchasingService.listOrders({ page: 1, pageSize: 200 }).catch(() => ({ items: [] })),
+      ]);
+      setSuppliers(supPage.items);
+      setOrders(poPage.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load suppliers.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSuppliers();
+  }, [loadSuppliers]);
 
   const openAddSupplier = () => {
     setEditingSupplier(null);
-    setForm({ name: '', contactPerson: '', phone: '', email: '', address: '', balancePayable: '0' });
+    setForm({ name: '', contactPerson: '', phone: '', email: '', address: '', isActive: true });
     setModalOpen(true);
   };
 
-  const openEditSupplier = (s: SupplierRecord) => {
+  const openEditSupplier = (s: SupplierDto) => {
     setEditingSupplier(s);
     setForm({
       name: s.name,
@@ -393,24 +607,52 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       phone: s.phone,
       email: s.email,
       address: s.address,
-      balancePayable: String(s.balancePayable),
+      isActive: s.isActive,
     });
     setModalOpen(true);
   };
 
-  const scopedSuppliers = useMemo(
-    () => state.suppliers.filter((s) => s.tenantScope === tenantScope),
-    [state.suppliers, tenantScope]
-  );
+  const handleSave = async () => {
+    if (!form.name.trim() || !form.phone.trim()) return;
+    setSaving(true);
+    try {
+      if (editingSupplier) {
+        await purchasingService.updateSupplier(editingSupplier.id, {
+          name: form.name.trim(),
+          contactPerson: form.contactPerson.trim() || form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim() || null,
+          address: form.address.trim() || null,
+          isActive: form.isActive,
+        });
+        onToast(`Updated supplier ${form.name.trim()}.`);
+      } else {
+        await purchasingService.createSupplier({
+          name: form.name.trim(),
+          contactPerson: form.contactPerson.trim() || form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim() || null,
+          address: form.address.trim() || null,
+        });
+        onToast(`Added supplier ${form.name.trim()}.`);
+      }
+      setModalOpen(false);
+      await loadSuppliers();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to save supplier.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const columns: ColumnDef<SupplierRecord>[] = [
+  const columns: ColumnDef<SupplierDto>[] = [
     {
       key: 'name',
       header: 'Supplier Name',
       render: (s) => (
         <div>
           <p className="font-semibold text-slate-900 dark:text-white">{s.name}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{s.address}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{s.address || '—'}</p>
         </div>
       ),
     },
@@ -422,16 +664,6 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
           <p className="font-medium text-slate-800 dark:text-slate-200">{s.contactPerson}</p>
           <p className="text-slate-500 dark:text-slate-400">{s.phone}</p>
         </div>
-      ),
-    },
-    {
-      key: 'supplied',
-      header: 'Total Supplied',
-      align: 'right',
-      render: (s) => (
-        <span className="text-xs font-semibold tabular-nums text-[#1E396A] dark:text-sky-300">
-          ${s.totalSupplied.toFixed(2)}
-        </span>
       ),
     },
     {
@@ -451,6 +683,11 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       ),
     },
     {
+      key: 'status',
+      header: 'Status',
+      render: (s) => <StatusLabel label={s.isActive ? 'Active' : 'Deactivated'} />,
+    },
+    {
       key: 'actions',
       header: 'Actions',
       align: 'right',
@@ -464,26 +701,33 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => openEditSupplier(s)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit supplier"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingSupplier(s)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete supplier"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => openEditSupplier(s)}
+                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                title="Edit supplier"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingSupplier(s)}
+                className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+                title="Archive supplier"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       ),
     },
   ];
+
+  if (loading) return <LoadingPanel message="Loading suppliers..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadSuppliers()} />;
 
   return (
     <div className="space-y-4">
@@ -491,18 +735,20 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Manage pharmaceutical suppliers, contact details, payable balances, and supply history.
         </p>
-        <button
-          type="button"
-          onClick={openAddSupplier}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          Add Supplier
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openAddSupplier}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            Add Supplier
+          </button>
+        )}
       </div>
 
       <DataTable
-        data={scopedSuppliers}
+        data={suppliers}
         columns={columns}
         keyExtractor={(s) => s.id}
         searchPlaceholder="Search supplier, contact person, phone..."
@@ -511,6 +757,7 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
           s.contactPerson.toLowerCase().includes(q) ||
           s.phone.toLowerCase().includes(q)
         }
+        emptyMessage="No suppliers registered yet."
       />
 
       <Modal
@@ -529,103 +776,71 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
             </button>
             <button
               type="button"
-              disabled={!form.name.trim()}
-              onClick={() => {
-                if (editingSupplier) {
-                  updateSupplier(editingSupplier.id, {
-                    name: form.name.trim(),
-                    contactPerson: form.contactPerson.trim(),
-                    phone: form.phone.trim(),
-                    email: form.email.trim(),
-                    address: form.address.trim(),
-                    balancePayable: Math.max(0, Number(form.balancePayable) || 0),
-                  });
-                  onToast(`Updated supplier ${form.name}.`);
-                } else {
-                  addSupplier({
-                    name: form.name.trim(),
-                    contactPerson: form.contactPerson.trim(),
-                    phone: form.phone.trim(),
-                    email: form.email.trim(),
-                    address: form.address.trim(),
-                    balancePayable: Math.max(0, Number(form.balancePayable) || 0),
-                    tenantScope,
-                  });
-                  onToast(`Added supplier ${form.name}.`);
-                }
-                setModalOpen(false);
-                setForm({
-                  name: '',
-                  contactPerson: '',
-                  phone: '',
-                  email: '',
-                  address: '',
-                  balancePayable: '0',
-                });
-              }}
+              disabled={saving || !form.name.trim() || !form.phone.trim()}
+              onClick={() => void handleSave()}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              {editingSupplier ? 'Save Changes' : 'Save Supplier'}
+              {saving ? 'Saving...' : editingSupplier ? 'Save Changes' : 'Save Supplier'}
             </button>
           </>
         }
       >
         <div className="space-y-3.5">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier Company Name *</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Supplier Company Name *
+            </label>
             <input
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Contact Person</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Contact Person
+              </label>
               <input
                 type="text"
                 value={form.contactPerson}
                 onChange={(e) => setForm({ ...form, contactPerson: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Phone *
+              </label>
               <input
                 type="tel"
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
               />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Email
+            </label>
             <input
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Warehouse / Office Address</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Warehouse / Office Address
+            </label>
             <input
               type="text"
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Balance Payable ($)</label>
-            <input
-              type="number"
-              step="0.01"
-              value={form.balancePayable}
-              onChange={(e) => setForm({ ...form, balancePayable: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
         </div>
@@ -639,13 +854,7 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       >
         {viewing && (
           <div className="space-y-4 text-xs">
-            <div className="grid sm:grid-cols-3 gap-3">
-              <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-                <p className="text-slate-500 dark:text-slate-400">Total Supplied</p>
-                <p className="text-base font-bold text-[#1E396A] dark:text-sky-300 tabular-nums mt-0.5">
-                  ${viewing.totalSupplied.toFixed(2)}
-                </p>
-              </div>
+            <div className="grid sm:grid-cols-2 gap-3">
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
                 <p className="text-slate-500 dark:text-slate-400">Payable Balance</p>
                 <p className="text-base font-bold text-[#DC2626] dark:text-red-400 tabular-nums mt-0.5">
@@ -653,124 +862,178 @@ export const SuppliersView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-                <p className="text-slate-500 dark:text-slate-400">Last Supply</p>
-                <p className="text-base font-bold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
-                  {viewing.lastSupplyAt}
+                <p className="text-slate-500 dark:text-slate-400">Email</p>
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
+                  {viewing.email || '—'}
                 </p>
               </div>
             </div>
             <div>
-              <p className="font-semibold text-[#1E396A] dark:text-white mb-2">Purchase Order History</p>
-              <div className="space-y-1.5">
-                {state.purchases
-                  .filter((p) => p.supplierId === viewing.id)
-                  .map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
-                    >
-                      <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">{p.poNumber}</span>
-                      <span className="tabular-nums dark:text-slate-300">{p.date}</span>
-                      <span className="font-semibold tabular-nums dark:text-white">${p.total.toFixed(2)}</span>
-                      <StatusLabel label={p.paymentStatus} />
-                    </div>
-                  ))}
-              </div>
+              <p className="font-semibold text-[#1E396A] dark:text-white mb-2">
+                Purchase Order History
+              </p>
+              {orders.filter((p) => p.supplierId === viewing.id).length === 0 ? (
+                <p className="text-slate-400">No purchase orders recorded for this supplier.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {orders
+                    .filter((p) => p.supplierId === viewing.id)
+                    .map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between gap-2"
+                      >
+                        <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">
+                          {p.poNumber}
+                        </span>
+                        <span className="tabular-nums dark:text-slate-300">
+                          {new Date(p.createdAtUtc).toLocaleDateString()}
+                        </span>
+                        <span className="font-semibold tabular-nums dark:text-white">
+                          ${p.totalAmount.toFixed(2)}
+                        </span>
+                        <StatusLabel label={p.goodsReceived ? 'Received' : 'Pending'} />
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
           </div>
         )}
       </Modal>
+
       <DeleteConfirmModal
         open={deletingSupplier !== null}
         onClose={() => setDeletingSupplier(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deletingSupplier) return;
-          const res = deleteSupplier(deletingSupplier.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
+          try {
+            await purchasingService.deleteSupplier(deletingSupplier.id);
+            onToast(`Archived supplier ${deletingSupplier.name}.`);
+            await loadSuppliers();
+          } catch (err) {
+            onToast(
+              err instanceof ApiError ? err.message : 'Unable to archive supplier.',
+              'error'
+            );
+          }
         }}
         isSoftDelete
         recordType="supplier"
-        recordLabel={deletingSupplier ? `${deletingSupplier.name} (${deletingSupplier.contactPerson})` : ''}
-        warningMessage="Deleting this supplier archives them from the active directory while preserving historical purchase orders."
+        recordLabel={
+          deletingSupplier ? `${deletingSupplier.name} (${deletingSupplier.contactPerson})` : ''
+        }
+        warningMessage="Archiving this supplier hides them from new purchase orders while keeping existing order history intact."
       />
     </div>
   );
 };
 
-export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => {
-  const { state, recordPurchase, updatePurchase, deletePurchase } = useDemoStore();
+export const PurchasesView: React.FC<ScopeProps> = ({ onToast }) => {
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.PURCHASING_MANAGE);
+
+  const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
+  const [products, setProducts] = useState<ProductDto[]>([]);
+  const [orders, setOrders] = useState<PurchaseOrderDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
   const [modalOpen, setModalOpen] = useState(false);
-  const [viewingPurchase, setViewingPurchase] = useState<PurchaseRecord | null>(null);
-  const [editingPurchase, setEditingPurchase] = useState<PurchaseRecord | null>(null);
-  const [deletingPurchase, setDeletingPurchase] = useState<PurchaseRecord | null>(null);
-  const [poEditForm, setPoEditForm] = useState({
-    supplierId: '',
-    date: '',
-    paymentStatus: 'Paid' as PurchaseRecord['paymentStatus'],
-    goodsReceived: true,
-  });
+  const [viewingPurchase, setViewingPurchase] = useState<PurchaseOrderDto | null>(null);
 
-  const scopedSuppliers = useMemo(
-    () => state.suppliers.filter((s) => s.tenantScope === tenantScope),
-    [state.suppliers, tenantScope]
-  );
-  const scopedProducts = useMemo(
-    () => state.products.filter((p) => p.tenantScope === tenantScope),
-    [state.products, tenantScope]
-  );
-  const scopedPurchases = useMemo(
-    () => state.purchases.filter((p) => p.tenantScope === tenantScope),
-    [state.purchases, tenantScope]
-  );
+  const [supplierId, setSupplierId] = useState('');
+  const [receiveNow, setReceiveNow] = useState(true);
+  const [notes, setNotes] = useState('');
+  const [items, setItems] = useState<PurchaseOrderItemRequest[]>([]);
 
-  const [supplierId, setSupplierId] = useState(scopedSuppliers[0]?.id || '');
-  const [paymentStatus, setPaymentStatus] = useState<'Paid' | 'Partial' | 'Unpaid'>('Paid');
-  const [goodsReceived, setGoodsReceived] = useState(true);
-  const [items, setItems] = useState<PurchaseItem[]>([]);
-
-  // Draft item picker
-  const [draftProductId, setDraftProductId] = useState(scopedProducts[0]?.id || '');
-  const [draftBatch, setDraftBatch] = useState('NEW-2611');
-  const [draftExpiry, setDraftExpiry] = useState('2028-06-30');
+  const [draftProductId, setDraftProductId] = useState('');
+  const [draftBatch, setDraftBatch] = useState('');
+  const [draftExpiry, setDraftExpiry] = useState('');
   const [draftQty, setDraftQty] = useState('20');
+  const [draftCost, setDraftCost] = useState('');
+
+  const loadPurchasing = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [supPage, prodPage, ordPage] = await Promise.all([
+        purchasingService.listSuppliers({ page: 1, pageSize: 200 }),
+        productsService.list({ page: 1, pageSize: 200 }),
+        purchasingService.listOrders({ page: 1, pageSize: 100 }),
+      ]);
+      setSuppliers(supPage.items);
+      setProducts(prodPage.items);
+      setOrders(ordPage.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load purchase orders.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPurchasing();
+  }, [loadPurchasing]);
 
   const addDraftItem = () => {
-    const prod = scopedProducts.find((p) => p.id === draftProductId);
+    const prod = products.find((p) => p.id === draftProductId);
     const qty = Number(draftQty) || 0;
-    if (!prod || qty <= 0) return;
+    const unitCost = Number(draftCost) || prod?.costPrice || 0;
+    if (!prod || qty <= 0 || !draftBatch.trim() || !draftExpiry) return;
     setItems((prev) => [
       ...prev,
       {
         productId: prod.id,
         productName: prod.name,
-        batchNumber: draftBatch.trim() || `BAT-${Math.floor(100 + Math.random() * 900)}`,
+        batchNumber: draftBatch.trim(),
         expiryDate: draftExpiry,
-        qty,
-        unitCost: prod.costPrice,
-        total: qty * prod.costPrice,
+        quantity: qty,
+        unitCost,
       },
     ]);
+    setDraftBatch('');
+    setDraftQty('20');
   };
 
-  const handleRecordPurchase = () => {
+  const handleRecordPurchase = async () => {
     if (!supplierId || items.length === 0) return;
-    const po = recordPurchase({
-      supplierId,
-      items,
-      paymentStatus,
-      goodsReceived,
-      tenantScope,
-    });
-    onToast(
-      `Recorded purchase ${po.poNumber} ($${po.total.toFixed(2)}). ${
-        goodsReceived ? 'Inventory and batch records updated.' : ''
-      }`
-    );
-    setModalOpen(false);
-    setItems([]);
+    setSaving(true);
+    try {
+      const created = await purchasingService.createOrder({
+        supplierId,
+        notes: notes.trim() || null,
+        items,
+      });
+      if (receiveNow) {
+        await purchasingService.receiveOrder(created.id, 'Received upon PO creation');
+        onToast(`Created and received PO ${created.poNumber}. Stock batches updated.`);
+      } else {
+        onToast(`Created purchase order ${created.poNumber}.`);
+      }
+      setModalOpen(false);
+      setItems([]);
+      setNotes('');
+      await loadPurchasing();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to save purchase order.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const columns: ColumnDef<PurchaseRecord>[] = [
+  const handleReceiveOrder = async (po: PurchaseOrderDto) => {
+    try {
+      await purchasingService.receiveOrder(po.id, 'Goods received at facility');
+      onToast(`Received goods for PO ${po.poNumber}. Inventory updated.`);
+      await loadPurchasing();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to receive order.', 'error');
+    }
+  };
+
+  const columns: ColumnDef<PurchaseOrderDto>[] = [
     {
       key: 'po',
       header: 'PO #',
@@ -784,20 +1047,24 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       key: 'date',
       header: 'Date',
       render: (p) => (
-        <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300">{p.date}</span>
+        <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
+          {new Date(p.createdAtUtc).toLocaleDateString()}
+        </span>
       ),
     },
     {
       key: 'sup',
       header: 'Supplier',
-      render: (p) => <span className="font-semibold text-slate-900 dark:text-white">{p.supplierName}</span>,
+      render: (p) => (
+        <span className="font-semibold text-slate-900 dark:text-white">{p.supplierName}</span>
+      ),
     },
     {
       key: 'items',
       header: 'Line Items',
       render: (p) => (
         <span className="text-xs text-slate-600 dark:text-slate-300">
-          {p.items.map((i) => `${i.productName} (${i.qty})`).join(', ')}
+          {p.items.map((i) => `${i.productName} (${i.quantity})`).join(', ')}
         </span>
       ),
     },
@@ -807,19 +1074,14 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       align: 'right',
       render: (p) => (
         <span className="text-xs font-semibold tabular-nums text-[#1E396A] dark:text-sky-300">
-          ${p.total.toFixed(2)}
+          ${p.totalAmount.toFixed(2)}
         </span>
       ),
     },
     {
       key: 'rec',
-      header: 'Goods Received',
+      header: 'Status',
       render: (p) => <StatusLabel label={p.goodsReceived ? 'Received' : 'Pending'} />,
-    },
-    {
-      key: 'pay',
-      header: 'Payment Status',
-      render: (p) => <StatusLabel label={p.paymentStatus} />,
     },
     {
       key: 'actions',
@@ -835,34 +1097,24 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPurchase(p);
-              setPoEditForm({
-                supplierId: p.supplierId,
-                date: p.date,
-                paymentStatus: p.paymentStatus,
-                goodsReceived: p.goodsReceived,
-              });
-            }}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit purchase order"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingPurchase(p)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Archive purchase order"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canManage && !p.goodsReceived && (
+            <button
+              type="button"
+              onClick={() => void handleReceiveOrder(p)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#16A34A] hover:bg-emerald-700 text-white text-[11px] font-semibold"
+              title="Receive goods into inventory"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              Receive
+            </button>
+          )}
         </div>
       ),
     },
   ];
+
+  if (loading) return <LoadingPanel message="Loading purchase orders..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadPurchasing()} />;
 
   return (
     <div className="space-y-4">
@@ -870,23 +1122,27 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Record supplier purchase orders, receive batches into inventory, and track payable balances.
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            setSupplierId(scopedSuppliers[0]?.id || '');
-            setDraftProductId(scopedProducts[0]?.id || '');
-            setItems([]);
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          Record Purchase
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              const firstProd = products[0];
+              setSupplierId(suppliers[0]?.id || '');
+              setDraftProductId(firstProd?.id || '');
+              setDraftCost(firstProd ? String(firstProd.costPrice) : '');
+              setItems([]);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            New Purchase Order
+          </button>
+        )}
       </div>
 
       <DataTable
-        data={scopedPurchases}
+        data={orders}
         columns={columns}
         keyExtractor={(p) => p.id}
         searchPlaceholder="Search PO #, supplier, or product..."
@@ -895,13 +1151,14 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
           p.supplierName.toLowerCase().includes(q) ||
           p.items.some((i) => i.productName.toLowerCase().includes(q))
         }
+        emptyMessage="No purchase orders recorded yet."
       />
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title="Record New Purchase Order"
-        subtitle="Received items automatically increment stock and register batch expiry records."
+        subtitle="Receiving goods registers batches in InventoryManagement automatically."
         maxWidthClass="max-w-3xl"
         footer={
           <>
@@ -914,112 +1171,207 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
             </button>
             <button
               type="button"
-              disabled={!supplierId || items.length === 0}
-              onClick={handleRecordPurchase}
+              disabled={saving || !supplierId || items.length === 0}
+              onClick={() => void handleRecordPurchase()}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Confirm &amp; Save Purchase
+              {saving ? 'Saving...' : 'Confirm & Save Purchase'}
             </button>
           </>
         }
       >
         <div className="space-y-5">
-          <div className="grid sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier *</label>
-              <select
-                value={supplierId}
-                onChange={(e) => setSupplierId(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-              >
-                {scopedSuppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Status</label>
-              <select
-                value={paymentStatus}
-                onChange={(e) => setPaymentStatus(e.target.value as 'Paid' | 'Partial' | 'Unpaid')}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-              >
-                <option value="Paid">Paid</option>
-                <option value="Partial">Partial</option>
-                <option value="Unpaid">Unpaid</option>
-              </select>
-            </div>
-            <div className="flex items-end pb-2">
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={goodsReceived}
-                  onChange={(e) => setGoodsReceived(e.target.checked)}
-                />
-                Goods Received into Stock
-              </label>
-            </div>
-          </div>
+          {suppliers.length === 0 || products.length === 0 ? (
+            <p className="text-xs text-[#D97706] dark:text-amber-400">
+              Please create at least one Supplier and one Product before issuing a purchase order.
+            </p>
+          ) : (
+            <>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Supplier *
+                  </label>
+                  <select
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
+                  >
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={receiveNow}
+                      onChange={(e) => setReceiveNow(e.target.checked)}
+                    />
+                    Receive Goods into Inventory Immediately
+                  </label>
+                </div>
+              </div>
 
-          <div className="p-4 rounded-xl bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-800 space-y-3">
-            <p className="text-xs font-bold text-[#1E396A] dark:text-white">Add Purchase Line Item</p>
-            <div className="grid sm:grid-cols-12 gap-2.5 items-end">
-              <div className="sm:col-span-5">
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Product</label>
-                <select
-                  value={draftProductId}
-                  onChange={(e) => setDraftProductId(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#111B2E]"
-                >
-                  {scopedProducts.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} (${p.costPrice.toFixed(2)})
-                    </option>
-                  ))}
-                </select>
+              <div className="p-4 rounded-xl bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-800 space-y-3">
+                <p className="text-xs font-bold text-[#1E396A] dark:text-white">
+                  Add Purchase Line Item
+                </p>
+                <div className="grid sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-4">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Product
+                    </label>
+                    <select
+                      value={draftProductId}
+                      onChange={(e) => {
+                        const prod = products.find((p) => p.id === e.target.value);
+                        setDraftProductId(e.target.value);
+                        setDraftCost(prod ? String(prod.costPrice) : '');
+                      }}
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#111B2E]"
+                    >
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Batch #
+                    </label>
+                    <input
+                      type="text"
+                      value={draftBatch}
+                      onChange={(e) => setDraftBatch(e.target.value)}
+                      placeholder="B-001"
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#111B2E]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Expiry
+                    </label>
+                    <input
+                      type="date"
+                      value={draftExpiry}
+                      onChange={(e) => setDraftExpiry(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#111B2E]"
+                    />
+                  </div>
+                  <div className="sm:col-span-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Qty
+                    </label>
+                    <input
+                      type="number"
+                      value={draftQty}
+                      onChange={(e) => setDraftQty(e.target.value)}
+                      className="w-full px-2 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums bg-white dark:bg-[#111B2E]"
+                    />
+                  </div>
+                  <div className="sm:col-span-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Cost
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={draftCost}
+                      onChange={(e) => setDraftCost(e.target.value)}
+                      className="w-full px-2 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums bg-white dark:bg-[#111B2E]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={addDraftItem}
+                      className="w-full py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold hover:bg-[#162b52]"
+                    >
+                      Add Item
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Batch #</label>
-                <input
-                  type="text"
-                  value={draftBatch}
-                  onChange={(e) => setDraftBatch(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#111B2E]"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Expiry Date</label>
-                <input
-                  type="date"
-                  value={draftExpiry}
-                  onChange={(e) => setDraftExpiry(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#111B2E]"
-                />
-              </div>
-              <div className="sm:col-span-1">
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Qty</label>
-                <input
-                  type="number"
-                  value={draftQty}
-                  onChange={(e) => setDraftQty(e.target.value)}
-                  className="w-full px-2 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums bg-white dark:bg-[#111B2E]"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={addDraftItem}
-                  className="w-full py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold hover:bg-[#162b52]"
-                >
-                  Add Item
-                </button>
-              </div>
-            </div>
-          </div>
 
-          {items.length > 0 && (
+              {items.length > 0 && (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F4F6F9] dark:bg-[#0D1628] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-3 py-2">Product</th>
+                        <th className="px-3 py-2">Batch / Exp</th>
+                        <th className="px-3 py-2 text-right">Qty</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                        <th className="px-3 py-2"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 dark:text-slate-200">
+                      {items.map((item, idx) => (
+                        <tr key={idx}>
+                          <td className="px-3 py-2 font-medium">{item.productName}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
+                            {item.batchNumber} · {item.expiryDate}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                            ${(item.quantity * item.unitCost).toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                              className="text-[#DC2626] dark:text-red-400 hover:underline"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="px-3 py-2.5 bg-[#F4F6F9] dark:bg-[#0D1628] border-t border-slate-200 dark:border-slate-800 flex justify-between text-xs font-bold text-[#1E396A] dark:text-white">
+                    <span>Total Purchase Amount</span>
+                    <span className="tabular-nums">
+                      $
+                      {items.reduce((sum, i) => sum + i.quantity * i.unitCost, 0).toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={viewingPurchase !== null}
+        onClose={() => setViewingPurchase(null)}
+        title={`Purchase Order ${viewingPurchase?.poNumber || ''}`}
+        subtitle={
+          viewingPurchase
+            ? `${viewingPurchase.supplierName} · ${new Date(
+                viewingPurchase.createdAtUtc
+              ).toLocaleDateString()}`
+            : ''
+        }
+      >
+        {viewingPurchase && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">Supplier</p>
+                <p className="font-bold text-[#1E396A] dark:text-white mt-0.5">
+                  {viewingPurchase.supplierName}
+                </p>
+              </div>
+              <StatusLabel label={viewingPurchase.goodsReceived ? 'Received' : 'Pending'} />
+            </div>
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#F4F6F9] dark:bg-[#0D1628] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
@@ -1028,203 +1380,31 @@ export const PurchasesView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
                     <th className="px-3 py-2">Batch / Exp</th>
                     <th className="px-3 py-2 text-right">Qty</th>
                     <th className="px-3 py-2 text-right">Total</th>
-                    <th className="px-3 py-2"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 dark:text-slate-200">
-                  {items.map((item, idx) => (
-                    <tr key={idx}>
+                  {viewingPurchase.items.map((item) => (
+                    <tr key={item.id}>
                       <td className="px-3 py-2 font-medium">{item.productName}</td>
-                      <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
+                      <td className="px-3 py-2 font-mono">
                         {item.batchNumber} · {item.expiryDate}
                       </td>
-                      <td className="px-3 py-2 text-right tabular-nums">{item.qty}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
                       <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                        ${item.total.toFixed(2)}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-[#DC2626] dark:text-red-400 hover:underline"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        ${item.lineTotal.toFixed(2)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <div className="px-3 py-2.5 bg-[#F4F6F9] dark:bg-[#0D1628] border-t border-slate-200 dark:border-slate-800 flex justify-between text-xs font-bold text-[#1E396A] dark:text-white">
-                <span>Total Purchase Amount</span>
-                <span className="tabular-nums">
-                  ${items.reduce((sum, i) => sum + i.total, 0).toFixed(2)}
-                </span>
+              <div className="px-3 py-2.5 bg-[#F4F6F9] dark:bg-[#0D1628] border-t border-slate-200 dark:border-slate-800 flex justify-between font-bold text-[#1E396A] dark:text-white">
+                <span>Total PO Cost</span>
+                <span className="tabular-nums">${viewingPurchase.totalAmount.toFixed(2)}</span>
               </div>
-            </div>
-          )}
-        </div>
-      </Modal>
-
-      {/* View Purchase Order Modal */}
-      <Modal
-        open={viewingPurchase !== null}
-        onClose={() => setViewingPurchase(null)}
-        title={`Purchase Order ${viewingPurchase?.poNumber || ''}`}
-        subtitle={viewingPurchase ? `${viewingPurchase.supplierName} · ${viewingPurchase.date}` : ''}
-      >
-        {viewingPurchase && (
-          <div className="space-y-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Supplier</p>
-                <p className="font-bold text-[#1E396A] dark:text-white mt-0.5">{viewingPurchase.supplierName}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <StatusLabel label={viewingPurchase.goodsReceived ? 'Received' : 'Pending'} />
-                <StatusLabel label={viewingPurchase.paymentStatus} />
-              </div>
-            </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <table className="w-full text-left">
-                <thead className="bg-[#F4F6F9] dark:bg-[#0D1628] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-                  <tr>
-                    <th className="px-3 py-2">Product</th>
-                    <th className="px-3 py-2">Batch / Expiry</th>
-                    <th className="px-3 py-2 text-right">Qty</th>
-                    <th className="px-3 py-2 text-right">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 dark:text-slate-200">
-                  {viewingPurchase.items.map((item, idx) => (
-                    <tr key={idx}>
-                      <td className="px-3 py-2 font-medium">{item.productName}</td>
-                      <td className="px-3 py-2 font-mono text-slate-500 dark:text-slate-400">
-                        {item.batchNumber} · {item.expiryDate}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">{item.qty}</td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums">${item.total.toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="flex justify-between text-sm font-bold text-[#1E396A] dark:text-white pt-2 border-t border-slate-200 dark:border-slate-800">
-              <span>Total Purchase Cost</span>
-              <span className="tabular-nums">${viewingPurchase.total.toFixed(2)}</span>
             </div>
           </div>
         )}
       </Modal>
-
-      {/* Edit Purchase Order Modal */}
-      <Modal
-        open={editingPurchase !== null}
-        onClose={() => setEditingPurchase(null)}
-        title={`Edit Purchase Order ${editingPurchase?.poNumber || ''}`}
-        maxWidthClass="max-w-md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditingPurchase(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!editingPurchase) return;
-                updatePurchase(editingPurchase.id, {
-                  supplierId: poEditForm.supplierId,
-                  date: poEditForm.date,
-                  paymentStatus: poEditForm.paymentStatus,
-                  goodsReceived: poEditForm.goodsReceived,
-                });
-                onToast(`Updated purchase order ${editingPurchase.poNumber}.`);
-                setEditingPurchase(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              Save Changes
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier</label>
-            <select
-              value={poEditForm.supplierId}
-              onChange={(e) => setPoEditForm({ ...poEditForm, supplierId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-            >
-              {scopedSuppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Date</label>
-              <input
-                type="date"
-                value={poEditForm.date}
-                onChange={(e) => setPoEditForm({ ...poEditForm, date: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Payment Status
-              </label>
-              <select
-                value={poEditForm.paymentStatus}
-                onChange={(e) =>
-                  setPoEditForm({
-                    ...poEditForm,
-                    paymentStatus: e.target.value as PurchaseRecord['paymentStatus'],
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-              >
-                <option value="Paid">Paid</option>
-                <option value="Partial">Partial</option>
-                <option value="Unpaid">Unpaid</option>
-              </select>
-            </div>
-          </div>
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={poEditForm.goodsReceived}
-              onChange={(e) => setPoEditForm({ ...poEditForm, goodsReceived: e.target.checked })}
-            />
-            Goods Received into Stock
-          </label>
-        </div>
-      </Modal>
-
-      <DeleteConfirmModal
-        open={deletingPurchase !== null}
-        onClose={() => setDeletingPurchase(null)}
-        onConfirm={() => {
-          if (!deletingPurchase) return;
-          const res = deletePurchase(deletingPurchase.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
-        }}
-        isSoftDelete
-        recordType="purchase order"
-        recordLabel={
-          deletingPurchase
-            ? `${deletingPurchase.poNumber} — ${deletingPurchase.supplierName} ($${deletingPurchase.total.toFixed(2)})`
-            : ''
-        }
-        warningMessage="Archiving this purchase order reverses its supplier payable impact and deducts received stock quantities if goods were already stocked."
-      />
     </div>
   );
 };

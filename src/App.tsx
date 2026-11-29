@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AuthProvider } from './core/auth/AuthContext';
+import { ProtectedRoute } from './core/auth/ProtectedRoute';
 import { LoginView } from './experiences/auth/LoginView';
 import { PharmaceuticalDashboard } from './experiences/pharmaceutical/PharmaceuticalDashboard';
 import { PharmacyDashboard } from './experiences/pharmacy/PharmacyDashboard';
 import { PublicWebsite } from './experiences/public/PublicWebsite';
 import { SuperAdminDashboard } from './experiences/super-admin/SuperAdminDashboard';
-import { DemoProvider } from './store/demoStore';
 import { ThemeProvider } from './store/themeStore';
 import { ExperienceRole } from './types/erp';
 
@@ -46,23 +47,33 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const switchRole = (nextRole: ExperienceRole) => {
+  const switchRole = useCallback((nextRole: ExperienceRole) => {
     setRole(nextRole);
     window.location.hash = ROLE_TO_HASH[nextRole];
     window.scrollTo({ top: 0 });
-  };
+  }, []);
 
   return (
     <ThemeProvider>
-      <DemoProvider>
+      <AuthProvider onSessionRedirectToLogin={() => switchRole('login')}>
         {role === 'public' && <PublicWebsite onNavigateRole={switchRole} />}
         {role === 'login' && <LoginView onAuthenticate={switchRole} />}
-        {role === 'super_admin' && <SuperAdminDashboard onSwitchExperience={switchRole} />}
-        {role === 'pharmacy_admin' && <PharmacyDashboard onSwitchExperience={switchRole} />}
-        {role === 'pharmaceutical_admin' && (
-          <PharmaceuticalDashboard onSwitchExperience={switchRole} />
+        {role === 'super_admin' && (
+          <ProtectedRoute requiredExperience="super_admin" onNavigateRole={switchRole}>
+            <SuperAdminDashboard onNavigateRole={switchRole} />
+          </ProtectedRoute>
         )}
-      </DemoProvider>
+        {role === 'pharmacy_admin' && (
+          <ProtectedRoute requiredExperience="pharmacy_admin" onNavigateRole={switchRole}>
+            <PharmacyDashboard onNavigateRole={switchRole} />
+          </ProtectedRoute>
+        )}
+        {role === 'pharmaceutical_admin' && (
+          <ProtectedRoute requiredExperience="pharmaceutical_admin" onNavigateRole={switchRole}>
+            <PharmaceuticalDashboard onNavigateRole={switchRole} />
+          </ProtectedRoute>
+        )}
+      </AuthProvider>
     </ThemeProvider>
   );
 }

@@ -16,7 +16,7 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import { AuditLogRecord } from '../../types/erp';
+import type { AuditLogRecord } from '../../types/erp';
 
 interface RecentlyActionsCardProps {
   title?: string;
@@ -34,7 +34,7 @@ function getActionMeta(log: AuditLogRecord) {
   let icon = <Activity className="h-4 w-4" />;
   if (action.includes('APPROVE') || action.includes('VERIFY')) {
     icon = <CheckCircle2 className="h-4 w-4" />;
-  } else if (action.includes('REJECT')) {
+  } else if (action.includes('REJECT') || action.includes('VOID')) {
     icon = <XCircle className="h-4 w-4" />;
   } else if (action.includes('SUSPEND')) {
     icon = <ShieldAlert className="h-4 w-4" />;
@@ -42,7 +42,7 @@ function getActionMeta(log: AuditLogRecord) {
     icon = <Trash2 className="h-4 w-4" />;
   } else if (action.includes('TENANT')) {
     icon = <Building2 className="h-4 w-4" />;
-  } else if (action.includes('ACCOUNT') || action.includes('PASSWORD')) {
+  } else if (action.includes('ACCOUNT') || action.includes('PASSWORD') || action.includes('LOGIN')) {
     icon = <KeyRound className="h-4 w-4" />;
   } else if (action.includes('SALE') || action.includes('POS')) {
     icon = <ShoppingCart className="h-4 w-4" />;
@@ -52,7 +52,7 @@ function getActionMeta(log: AuditLogRecord) {
     icon = <Boxes className="h-4 w-4" />;
   } else if (action.includes('CUSTOMER')) {
     icon = <UserPlus className="h-4 w-4" />;
-  } else if (action.includes('PURCHASE')) {
+  } else if (action.includes('PURCHASE') || action.includes('ORDER')) {
     icon = <ClipboardList className="h-4 w-4" />;
   } else if (action.includes('SUPPLIER')) {
     icon = <Truck className="h-4 w-4" />;
@@ -67,7 +67,13 @@ function getActionMeta(log: AuditLogRecord) {
   let dotClass = 'bg-[#396BA4]';
   let statusText = 'Recorded';
 
-  if (status === 'success' || action.includes('APPROVE') || action.includes('CREATE_TENANT') || action.includes('COMPLETE_POS')) {
+  if (
+    status === 'success' ||
+    action.includes('APPROVE') ||
+    action.includes('CREATED') ||
+    action.includes('RECEIVED') ||
+    action.includes('COMPLETED')
+  ) {
     toneClasses =
       'bg-emerald-50 dark:bg-emerald-950/60 text-[#16A34A] dark:text-emerald-400 border-emerald-200/70 dark:border-emerald-900/60';
     dotClass = 'bg-[#16A34A]';
@@ -77,7 +83,12 @@ function getActionMeta(log: AuditLogRecord) {
       'bg-amber-50 dark:bg-amber-950/60 text-[#D97706] dark:text-amber-400 border-amber-200/70 dark:border-amber-900/60';
     dotClass = 'bg-[#D97706]';
     statusText = action.includes('SUSPEND') ? 'Restricted' : 'Updated';
-  } else if (status === 'danger' || action.includes('REJECT') || action.includes('DELETE')) {
+  } else if (
+    status === 'danger' ||
+    action.includes('REJECT') ||
+    action.includes('DELETE') ||
+    action.includes('VOID')
+  ) {
     toneClasses =
       'bg-red-50 dark:bg-red-950/60 text-[#DC2626] dark:text-red-400 border-red-200/70 dark:border-red-900/60';
     dotClass = 'bg-[#DC2626]';
@@ -90,6 +101,21 @@ function getActionMeta(log: AuditLogRecord) {
   }
 
   return { icon, toneClasses, dotClass, statusText };
+}
+
+function formatTimestamp(ts: string): { datePart: string; timePart: string } {
+  if (!ts) return { datePart: '—', timePart: '' };
+  if (ts.includes('T')) {
+    const parsed = new Date(ts);
+    if (!Number.isNaN(parsed.getTime())) {
+      return {
+        datePart: parsed.toLocaleDateString(),
+        timePart: parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+    }
+  }
+  const [datePart, timePart = ''] = ts.split(' ');
+  return { datePart, timePart };
 }
 
 export const RecentlyActionsCard: React.FC<RecentlyActionsCardProps> = ({
@@ -130,7 +156,7 @@ export const RecentlyActionsCard: React.FC<RecentlyActionsCardProps> = ({
         <div className="divide-y divide-slate-100 dark:divide-slate-800/90">
           {sorted.map((item) => {
             const meta = getActionMeta(item);
-            const [datePart, timePart] = item.timestamp.split(' ');
+            const { datePart, timePart } = formatTimestamp(item.timestamp);
             const moduleLabel = item.module || item.resource;
 
             return (

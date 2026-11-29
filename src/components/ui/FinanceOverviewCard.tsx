@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
   Receipt,
+  RefreshCw,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { TenantScope } from '../../types/erp';
+import type { FinanceOverviewDto } from '../../core/api/services';
+import type { TenantScope } from '../../types/erp';
 
-type DatePeriod = 'Weekly' | 'Monthly' | 'Yearly';
+export type DatePeriod = 'Weekly' | 'Monthly' | 'Yearly';
 type MetricKey = 'revenue' | 'expenses' | 'profit';
 
 interface FinancePoint {
@@ -21,20 +24,14 @@ interface FinancePoint {
 
 interface FinanceOverviewCardProps {
   tenantScope: TenantScope;
-  liveSalesTotal: number;
-  liveExpensesTotal: number;
+  overview: FinanceOverviewDto | null;
+  period: DatePeriod;
+  onPeriodChange: (period: DatePeriod) => void;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onViewFinance?: () => void;
 }
-
-const BASELINE_SEED_SALES: Record<TenantScope, number> = {
-  pharmacy: 314.4,
-  pharmaceutical: 3935.0,
-};
-
-const BASELINE_SEED_EXPENSES: Record<TenantScope, number> = {
-  pharmacy: 1005.0,
-  pharmaceutical: 1810.0,
-};
 
 function formatCurrency(val: number): string {
   const abs = Math.abs(val);
@@ -51,11 +48,6 @@ function formatAxisCurrency(val: number): string {
     return `${val < 0 ? '-' : ''}$${(abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1)}k`;
   }
   return `${val < 0 ? '-' : ''}$${Math.round(abs)}`;
-}
-
-function calcPctChange(current: number, previous: number): number {
-  if (previous === 0) return current === 0 ? 0 : 100;
-  return ((current - previous) / Math.abs(previous)) * 100;
 }
 
 function buildSmoothPath(coords: { x: number; y: number }[]): string {
@@ -89,152 +81,11 @@ function buildSmoothPath(coords: { x: number; y: number }[]): string {
   return d;
 }
 
-function getTenantSeriesData(
-  tenantScope: TenantScope,
-  period: DatePeriod,
-  salesDelta: number,
-  expensesDelta: number
-): {
-  series: FinancePoint[];
-  prevTotals: { revenue: number; expenses: number; profit: number };
-  periodLabel: string;
-  avgDivisorLabel: string;
-} {
-  if (tenantScope === 'pharmacy') {
-    if (period === 'Weekly') {
-      const raw = [
-        { label: 'Fri', fullLabel: 'Fri, Nov 20', revenue: 495, expenses: 215 },
-        { label: 'Sat', fullLabel: 'Sat, Nov 21', revenue: 635, expenses: 250 },
-        { label: 'Sun', fullLabel: 'Sun, Nov 22', revenue: 545, expenses: 205 },
-        { label: 'Mon', fullLabel: 'Mon, Nov 23', revenue: 705, expenses: 275 },
-        { label: 'Tue', fullLabel: 'Tue, Nov 24', revenue: 640, expenses: 240 },
-        { label: 'Wed', fullLabel: 'Wed, Nov 25', revenue: 745, expenses: 285 },
-        {
-          label: 'Thu',
-          fullLabel: 'Thu, Nov 26 (Today)',
-          revenue: Math.max(0, 810 + salesDelta),
-          expenses: Math.max(0, 270 + expensesDelta),
-        },
-      ];
-      return {
-        series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-        prevTotals: { revenue: 4120, expenses: 1810, profit: 2310 },
-        periodLabel: '7-day performance',
-        avgDivisorLabel: 'day',
-      };
-    }
-    if (period === 'Monthly') {
-      const raw = [
-        { label: 'Jun', fullLabel: 'June 2026', revenue: 9840, expenses: 5420 },
-        { label: 'Jul', fullLabel: 'July 2026', revenue: 10950, expenses: 5890 },
-        { label: 'Aug', fullLabel: 'August 2026', revenue: 11620, expenses: 6140 },
-        { label: 'Sep', fullLabel: 'September 2026', revenue: 12480, expenses: 6410 },
-        { label: 'Oct', fullLabel: 'October 2026', revenue: 13540, expenses: 6820 },
-        {
-          label: 'Nov',
-          fullLabel: 'November 2026 (MTD)',
-          revenue: Math.max(0, 14680 + salesDelta),
-          expenses: Math.max(0, 7120 + expensesDelta),
-        },
-      ];
-      return {
-        series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-        prevTotals: { revenue: 64200, expenses: 39100, profit: 25100 },
-        periodLabel: '6-month trend',
-        avgDivisorLabel: 'mo',
-      };
-    }
-    const raw = [
-      { label: '22', fullLabel: 'FY 2022', revenue: 92400, expenses: 58200 },
-      { label: '23', fullLabel: 'FY 2023', revenue: 112800, expenses: 68900 },
-      { label: '24', fullLabel: 'FY 2024', revenue: 129500, expenses: 76400 },
-      { label: '25', fullLabel: 'FY 2025', revenue: 146200, expenses: 84100 },
-      {
-        label: '26',
-        fullLabel: 'FY 2026 (YTD)',
-        revenue: Math.max(0, 159800 + salesDelta),
-        expenses: Math.max(0, 89600 + expensesDelta),
-      },
-    ];
-    return {
-      series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-      prevTotals: { revenue: 542000, expenses: 356000, profit: 186000 },
-      periodLabel: '5-year trajectory',
-      avgDivisorLabel: 'yr',
-    };
-  }
-
-  // Pharmaceutical Tenant Data (strictly isolated)
-  if (period === 'Weekly') {
-    const raw = [
-      { label: 'Fri', fullLabel: 'Fri, Nov 20', revenue: 2150, expenses: 1180 },
-      { label: 'Sat', fullLabel: 'Sat, Nov 21', revenue: 2840, expenses: 1420 },
-      { label: 'Sun', fullLabel: 'Sun, Nov 22', revenue: 2490, expenses: 1290 },
-      { label: 'Mon', fullLabel: 'Mon, Nov 23', revenue: 3320, expenses: 1680 },
-      { label: 'Tue', fullLabel: 'Tue, Nov 24', revenue: 3110, expenses: 1540 },
-      { label: 'Wed', fullLabel: 'Wed, Nov 25', revenue: 3640, expenses: 1790 },
-      {
-        label: 'Thu',
-        fullLabel: 'Thu, Nov 26 (Today)',
-        revenue: Math.max(0, 3935 + salesDelta),
-        expenses: Math.max(0, 1810 + expensesDelta),
-      },
-    ];
-    return {
-      series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-      prevTotals: { revenue: 18900, expenses: 10980, profit: 7920 },
-      periodLabel: '7-day performance',
-      avgDivisorLabel: 'day',
-    };
-  }
-  if (period === 'Monthly') {
-    const raw = [
-      { label: 'Jun', fullLabel: 'June 2026', revenue: 46200, expenses: 28400 },
-      { label: 'Jul', fullLabel: 'July 2026', revenue: 51800, expenses: 31200 },
-      { label: 'Aug', fullLabel: 'August 2026', revenue: 54900, expenses: 32600 },
-      { label: 'Sep', fullLabel: 'September 2026', revenue: 59400, expenses: 34800 },
-      { label: 'Oct', fullLabel: 'October 2026', revenue: 64100, expenses: 37100 },
-      {
-        label: 'Nov',
-        fullLabel: 'November 2026 (MTD)',
-        revenue: Math.max(0, 69850 + salesDelta),
-        expenses: Math.max(0, 39400 + expensesDelta),
-      },
-    ];
-    return {
-      series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-      prevTotals: { revenue: 298500, expenses: 192400, profit: 106100 },
-      periodLabel: '6-month trend',
-      avgDivisorLabel: 'mo',
-    };
-  }
-  const raw = [
-    { label: '22', fullLabel: 'FY 2022', revenue: 412000, expenses: 268000 },
-    { label: '23', fullLabel: 'FY 2023', revenue: 486000, expenses: 309000 },
-    { label: '24', fullLabel: 'FY 2024', revenue: 548000, expenses: 342000 },
-    { label: '25', fullLabel: 'FY 2025', revenue: 624000, expenses: 381000 },
-    {
-      label: '26',
-      fullLabel: 'FY 2026 (YTD)',
-      revenue: Math.max(0, 692500 + salesDelta),
-      expenses: Math.max(0, 412800 + expensesDelta),
-    },
-  ];
-  return {
-    series: raw.map((p) => ({ ...p, profit: p.revenue - p.expenses })),
-    prevTotals: { revenue: 2340000, expenses: 1585000, profit: 755000 },
-    periodLabel: '5-year trajectory',
-    avgDivisorLabel: 'yr',
-  };
-}
-
 interface MetricCardConfig {
   metricKey: MetricKey;
   title: string;
   subtitle: string;
   positiveIsGood: boolean;
-  strokeLight: string;
-  strokeDark: string;
   strokeClass: string;
   dotStrokeClass: string;
   glowFillClass: string;
@@ -242,7 +93,6 @@ interface MetricCardConfig {
   iconBoxClass: string;
   areaTopOpacity: number;
   showAvgBaseline?: boolean;
-  dashedCurve?: boolean;
   icon: React.ReactNode;
 }
 
@@ -252,8 +102,6 @@ const CARD_CONFIGS: MetricCardConfig[] = [
     title: 'Total Revenue',
     subtitle: 'Gross sales inflow',
     positiveIsGood: true,
-    strokeLight: '#1E396A',
-    strokeDark: '#93C5FD',
     strokeClass: 'stroke-[#1E396A] dark:stroke-[#93C5FD]',
     dotStrokeClass: 'stroke-[#1E396A] dark:stroke-[#93C5FD]',
     glowFillClass: 'fill-[#1E396A]/15 dark:fill-[#93C5FD]/25',
@@ -268,8 +116,6 @@ const CARD_CONFIGS: MetricCardConfig[] = [
     title: 'Total Expenses',
     subtitle: 'Operating & stock outflow',
     positiveIsGood: false,
-    strokeLight: '#F05D21',
-    strokeDark: '#FF7A45',
     strokeClass: 'stroke-[#F05D21] dark:stroke-[#FF7A45]',
     dotStrokeClass: 'stroke-[#F05D21] dark:stroke-[#FF7A45]',
     glowFillClass: 'fill-[#F05D21]/15 dark:fill-[#FF7A45]/25',
@@ -285,8 +131,6 @@ const CARD_CONFIGS: MetricCardConfig[] = [
     title: 'Net Profit',
     subtitle: 'Bottom-line surplus',
     positiveIsGood: true,
-    strokeLight: '#396BA4',
-    strokeDark: '#38BDF8',
     strokeClass: 'stroke-[#396BA4] dark:stroke-[#38BDF8]',
     dotStrokeClass: 'stroke-[#396BA4] dark:stroke-[#38BDF8]',
     glowFillClass: 'fill-[#396BA4]/15 dark:fill-[#38BDF8]/25',
@@ -302,16 +146,16 @@ interface SingleFinanceChartCardProps {
   config: MetricCardConfig;
   period: DatePeriod;
   tenantScope: TenantScope;
-  salesDelta: number;
-  expensesDelta: number;
+  overview: FinanceOverviewDto | null;
+  loading?: boolean;
 }
 
 const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
   config,
   period,
   tenantScope,
-  salesDelta,
-  expensesDelta,
+  overview,
+  loading,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -319,15 +163,29 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
     setHoveredIdx(null);
   }, [period]);
 
-  const { series, prevTotals, periodLabel, avgDivisorLabel } = useMemo(
-    () => getTenantSeriesData(tenantScope, period, salesDelta, expensesDelta),
-    [tenantScope, period, salesDelta, expensesDelta]
-  );
+  const series: FinancePoint[] = useMemo(() => {
+    if (!overview?.series || overview.series.length === 0) return [];
+    return overview.series.map((pt) => ({
+      label: pt.label,
+      fullLabel: pt.label,
+      revenue: pt.revenue,
+      expenses: pt.expenses,
+      profit: pt.netProfit,
+    }));
+  }, [overview]);
+
+  const periodLabel =
+    period === 'Weekly'
+      ? '7-day performance'
+      : period === 'Monthly'
+      ? 'Monthly trend'
+      : 'Annual trajectory';
+  const avgDivisorLabel = period === 'Weekly' ? 'day' : period === 'Monthly' ? 'mo' : 'yr';
 
   const metrics = useMemo(() => {
-    const totalRevenue = series.reduce((sum, p) => sum + p.revenue, 0);
-    const totalExpenses = series.reduce((sum, p) => sum + p.expenses, 0);
-    const totalProfit = totalRevenue - totalExpenses;
+    const totalRevenue = overview?.totalRevenue ?? 0;
+    const totalExpenses = overview?.totalExpenses ?? 0;
+    const totalProfit = overview?.netProfit ?? totalRevenue - totalExpenses;
 
     const value =
       config.metricKey === 'revenue'
@@ -336,24 +194,26 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
         ? totalExpenses
         : totalProfit;
 
-    const prevValue =
+    const pct =
       config.metricKey === 'revenue'
-        ? prevTotals.revenue
+        ? overview?.revenueChangePercent ?? 0
         : config.metricKey === 'expenses'
-        ? prevTotals.expenses
-        : prevTotals.profit;
+        ? overview?.expenseChangePercent ?? 0
+        : overview?.profitChangePercent ?? 0;
 
-    const pct = calcPctChange(value, prevValue);
     const avg = series.length > 0 ? value / series.length : 0;
     const profitMargin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
 
-    return { value, prevValue, pct, avg, profitMargin };
-  }, [series, prevTotals, config.metricKey]);
+    return { value, pct, avg, profitMargin };
+  }, [overview, series, config.metricKey]);
 
   const pointValues = useMemo(
     () => series.map((p) => p[config.metricKey]),
     [series, config.metricKey]
   );
+
+  const hasNonZeroActivity =
+    series.length > 0 && (pointValues.some((v) => v !== 0) || metrics.value !== 0);
 
   const width = 380;
   const height = 186;
@@ -368,7 +228,7 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
   const valueSpan = Math.max(1, maxVal - minVal);
 
   const getX = (idx: number) =>
-    padLeft + (series.length > 1 ? (idx / (series.length - 1)) * (width - padLeft - padRight) : 0);
+    padLeft + (series.length > 1 ? (idx / (series.length - 1)) * (width - padLeft - padRight) : (width - padLeft - padRight) / 2);
 
   const getY = (val: number) =>
     height - padBottom - ((val - minVal) / valueSpan) * (height - padTop - padBottom);
@@ -376,9 +236,12 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
   const coords = pointValues.map((val, idx) => ({ x: getX(idx), y: getY(val) }));
   const linePath = buildSmoothPath(coords);
   const baselineY = getY(0).toFixed(2);
-  const areaPath = `${linePath} L ${getX(series.length - 1).toFixed(
-    2
-  )} ${baselineY} L ${getX(0).toFixed(2)} ${baselineY} Z`;
+  const areaPath =
+    series.length > 0
+      ? `${linePath} L ${getX(series.length - 1).toFixed(2)} ${baselineY} L ${getX(0).toFixed(
+          2
+        )} ${baselineY} Z`
+      : '';
 
   const gridTicks = [0, 0.33, 0.66, 1].map((fraction) => {
     const val = minVal + fraction * valueSpan;
@@ -424,7 +287,7 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
 
         <div>
           <p className="text-2xl font-bold tracking-tight text-[#1E396A] dark:text-white tabular-nums leading-none">
-            {formatCurrency(metrics.value)}
+            {loading ? '...' : formatCurrency(metrics.value)}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${trendColor}`}>
@@ -439,146 +302,154 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
             <span className="text-[11px] text-slate-400 dark:text-slate-500">
               {config.metricKey === 'profit'
                 ? `${metrics.profitMargin.toFixed(1)}% net margin`
-                : `vs ${formatCurrency(metrics.prevValue)} prior`}
+                : 'period delta'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Independent Smooth SVG Chart */}
+      {/* Independent Smooth SVG Chart or Empty / Loading State */}
       <div className="relative mt-4 pt-1">
-        <svg
-          key={`${period}-${config.metricKey}`}
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-44 sm:h-48 overflow-visible select-none"
-          onMouseLeave={() => setHoveredIdx(null)}
-        >
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop
-                offset="0%"
-                stopColor="currentColor"
-                stopOpacity={config.areaTopOpacity}
-                className={config.textAccentClass}
-              />
-              <stop
-                offset="100%"
-                stopColor="currentColor"
-                stopOpacity="0"
-                className={config.textAccentClass}
-              />
-            </linearGradient>
-          </defs>
+        {loading ? (
+          <div className="h-44 sm:h-48 rounded-xl bg-[#F4F6F9] dark:bg-[#0D1628] animate-pulse flex items-center justify-center text-xs text-slate-400">
+            Loading chart...
+          </div>
+        ) : !hasNonZeroActivity ? (
+          <div className="h-44 sm:h-48 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-[#F4F6F9]/50 dark:bg-[#0D1628]/50 flex flex-col items-center justify-center px-4 text-center">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              No {config.title.toLowerCase()} recorded
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              Real database transactions for this {period.toLowerCase()} window will appear here.
+            </p>
+          </div>
+        ) : (
+          <svg
+            key={`${period}-${config.metricKey}`}
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full h-44 sm:h-48 overflow-visible select-none"
+            onMouseLeave={() => setHoveredIdx(null)}
+          >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor="currentColor"
+                  stopOpacity={config.areaTopOpacity}
+                  className={config.textAccentClass}
+                />
+                <stop
+                  offset="100%"
+                  stopColor="currentColor"
+                  stopOpacity="0"
+                  className={config.textAccentClass}
+                />
+              </linearGradient>
+            </defs>
 
-          {/* Minimal Horizontal Gridlines */}
-          {gridTicks.map((tick, i) => (
-            <g key={i}>
-              <line
-                x1={padLeft}
-                y1={tick.y}
-                x2={width - padRight}
-                y2={tick.y}
-                className="stroke-slate-200/80 dark:stroke-slate-800"
-                strokeDasharray={i === 0 ? undefined : '3 4'}
-                strokeWidth="1"
-              />
-              <text
-                x={padLeft - 8}
-                y={tick.y + 3.5}
-                textAnchor="end"
-                className="fill-slate-400 dark:fill-slate-500 text-[10px] font-medium tabular-nums"
-              >
-                {formatAxisCurrency(tick.val)}
-              </text>
-            </g>
-          ))}
-
-          {/* Optional Average Threshold Line (distinct visual cue on Expenses) */}
-          {config.showAvgBaseline && (
-            <line
-              x1={padLeft}
-              y1={avgY}
-              x2={width - padRight}
-              y2={avgY}
-              className="stroke-[#F05D21]/40 dark:stroke-[#FF7A45]/45"
-              strokeDasharray="5 4"
-              strokeWidth="1.2"
-            />
-          )}
-
-          {/* Soft Gradient Area Fill */}
-          <path d={areaPath} fill={`url(#${gradId})`} />
-
-          {/* Active Hover Vertical Hairline */}
-          {safeHoveredIdx !== null && (
-            <line
-              x1={getX(safeHoveredIdx)}
-              y1={padTop}
-              x2={getX(safeHoveredIdx)}
-              y2={height - padBottom}
-              className="stroke-slate-300 dark:stroke-slate-600"
-              strokeDasharray="3 3"
-              strokeWidth="1.2"
-            />
-          )}
-
-          {/* Smooth Line Curve */}
-          <path
-            d={linePath}
-            fill="none"
-            className={`${config.strokeClass} transition-all duration-300`}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          {/* Data Nodes, X-Axis Labels & Hit Targets */}
-          {series.map((pt, idx) => {
-            const cx = getX(idx);
-            const cy = getY(pt[config.metricKey]);
-            const isActive = safeHoveredIdx === idx;
-            const colWidth =
-              series.length > 1 ? (width - padLeft - padRight) / (series.length - 1) : 60;
-
-            return (
-              <g key={pt.label}>
-                {isActive && <circle cx={cx} cy={cy} r="8" className={config.glowFillClass} />}
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={isActive ? 4.5 : 2.8}
-                  className={`fill-white dark:fill-[#111B2E] ${config.dotStrokeClass} transition-all duration-150`}
-                  strokeWidth="2.1"
+            {gridTicks.map((tick, i) => (
+              <g key={i}>
+                <line
+                  x1={padLeft}
+                  y1={tick.y}
+                  x2={width - padRight}
+                  y2={tick.y}
+                  className="stroke-slate-200/80 dark:stroke-slate-800"
+                  strokeDasharray={i === 0 ? undefined : '3 4'}
+                  strokeWidth="1"
                 />
                 <text
-                  x={cx}
-                  y={height - 6}
-                  textAnchor="middle"
-                  className={`text-[10.5px] tabular-nums transition-colors ${
-                    isActive
-                      ? 'fill-[#1E396A] dark:fill-white font-bold'
-                      : 'fill-slate-500 dark:fill-slate-400 font-medium'
-                  }`}
+                  x={padLeft - 8}
+                  y={tick.y + 3.5}
+                  textAnchor="end"
+                  className="fill-slate-400 dark:fill-slate-500 text-[10px] font-medium tabular-nums"
                 >
-                  {pt.label}
+                  {formatAxisCurrency(tick.val)}
                 </text>
-                <rect
-                  x={cx - colWidth / 2}
-                  y={0}
-                  width={colWidth}
-                  height={height}
-                  fill="transparent"
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onClick={() => setHoveredIdx(idx)}
-                />
               </g>
-            );
-          })}
-        </svg>
+            ))}
 
-        {/* Interactive Tooltip */}
-        {activePoint && safeHoveredIdx !== null && (
+            {config.showAvgBaseline && (
+              <line
+                x1={padLeft}
+                y1={avgY}
+                x2={width - padRight}
+                y2={avgY}
+                className="stroke-[#F05D21]/40 dark:stroke-[#FF7A45]/45"
+                strokeDasharray="5 4"
+                strokeWidth="1.2"
+              />
+            )}
+
+            <path d={areaPath} fill={`url(#${gradId})`} />
+
+            {safeHoveredIdx !== null && (
+              <line
+                x1={getX(safeHoveredIdx)}
+                y1={padTop}
+                x2={getX(safeHoveredIdx)}
+                y2={height - padBottom}
+                className="stroke-slate-300 dark:stroke-slate-600"
+                strokeDasharray="3 3"
+                strokeWidth="1.2"
+              />
+            )}
+
+            <path
+              d={linePath}
+              fill="none"
+              className={`${config.strokeClass} transition-all duration-300`}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {series.map((pt, idx) => {
+              const cx = getX(idx);
+              const cy = getY(pt[config.metricKey]);
+              const isActive = safeHoveredIdx === idx;
+              const colWidth =
+                series.length > 1 ? (width - padLeft - padRight) / (series.length - 1) : 60;
+
+              return (
+                <g key={`${pt.label}-${idx}`}>
+                  {isActive && <circle cx={cx} cy={cy} r="8" className={config.glowFillClass} />}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={isActive ? 4.5 : 2.8}
+                    className={`fill-white dark:fill-[#111B2E] ${config.dotStrokeClass} transition-all duration-150`}
+                    strokeWidth="2.1"
+                  />
+                  <text
+                    x={cx}
+                    y={height - 6}
+                    textAnchor="middle"
+                    className={`text-[10.5px] tabular-nums transition-colors ${
+                      isActive
+                        ? 'fill-[#1E396A] dark:fill-white font-bold'
+                        : 'fill-slate-500 dark:fill-slate-400 font-medium'
+                    }`}
+                  >
+                    {pt.label}
+                  </text>
+                  <rect
+                    x={cx - colWidth / 2}
+                    y={0}
+                    width={colWidth}
+                    height={height}
+                    fill="transparent"
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onClick={() => setHoveredIdx(idx)}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        )}
+
+        {activePoint && safeHoveredIdx !== null && hasNonZeroActivity && (
           <div
             className={`pointer-events-none absolute top-1 z-20 rounded-xl bg-white/95 dark:bg-[#0D1628]/95 backdrop-blur-md px-3 py-2 text-xs shadow-lg border border-slate-200 dark:border-slate-700 min-w-[144px] ${
               safeHoveredIdx >= Math.ceil(series.length / 2) ? 'right-1' : 'left-10'
@@ -617,14 +488,14 @@ const SingleFinanceChartCard: React.FC<SingleFinanceChartCardProps> = ({
 
 export const FinanceOverviewCard: React.FC<FinanceOverviewCardProps> = ({
   tenantScope,
-  liveSalesTotal,
-  liveExpensesTotal,
+  overview,
+  period,
+  onPeriodChange,
+  loading = false,
+  error = null,
+  onRetry,
   onViewFinance,
 }) => {
-  const [period, setPeriod] = useState<DatePeriod>('Monthly');
-  const salesDelta = liveSalesTotal - BASELINE_SEED_SALES[tenantScope];
-  const expensesDelta = liveExpensesTotal - BASELINE_SEED_EXPENSES[tenantScope];
-
   return (
     <section aria-label="Finance Overview" className="w-full space-y-3.5">
       {/* Header Row: Title on Left, Single Shared Segmented Filter on Top-Right */}
@@ -661,7 +532,7 @@ export const FinanceOverviewCard: React.FC<FinanceOverviewCardProps> = ({
                 key={tab}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setPeriod(tab)}
+                onClick={() => onPeriodChange(tab)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
                   active
                     ? 'bg-[#1E396A] dark:bg-[#396BA4] text-white shadow-xs'
@@ -675,6 +546,25 @@ export const FinanceOverviewCard: React.FC<FinanceOverviewCardProps> = ({
         </div>
       </div>
 
+      {error && (
+        <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#DC2626] dark:text-red-300">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            {error}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#DC2626] text-white font-semibold"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Three Independent Chart Cards in One Horizontal Row (Desktop/Laptop/Tablet) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 xl:gap-5 items-stretch">
         {CARD_CONFIGS.map((config) => (
@@ -683,8 +573,8 @@ export const FinanceOverviewCard: React.FC<FinanceOverviewCardProps> = ({
             config={config}
             period={period}
             tenantScope={tenantScope}
-            salesDelta={salesDelta}
-            expensesDelta={expensesDelta}
+            overview={overview}
+            loading={loading}
           />
         ))}
       </div>

@@ -1,0 +1,1256 @@
+# eClinic ERP — 3-Day Full Project Completion Master Prompt
+
+## PROJECT MISSION
+
+**Project:** eClinic ERP  
+**Official Brand:** eClinic by MI'AH ICT Solutions  
+**GitHub Repository:** `https://github.com/BinBilal/eClinic-Erp`
+
+We are entering the full development and completion stage of eClinic ERP.
+
+The objective is to complete the project within a structured **3-day development sprint**, producing a properly organized, integrated, tested and runnable full-project codebase.
+
+At the end of Day 3, the repository must contain the complete agreed project structure and all implemented functionality that can be verified through builds, tests and end-to-end workflows.
+
+This is not a static UI project. It must be a real software application with frontend, backend, database, authentication, authorization, tenant isolation and working business functionality.
+
+**Important quality principle:** Never claim that the project is 100% complete or error-free without evidence. Every completed feature must pass its relevant verification. If a genuine blocker remains, report it honestly rather than hiding it or marking unfinished work as complete.
+
+---
+
+# PART 1 — APPROVED PROJECT REQUIREMENTS
+
+## 1. Technology Stack
+
+### Frontend
+- React
+- TypeScript
+- Vite
+- React Router
+- Tailwind CSS
+- Reusable component architecture
+- Centralized API client
+- Form validation
+- Authentication and authorization integration
+- Charting library
+
+### Backend
+- C#
+- ASP.NET Core Web API
+- Entity Framework Core
+- ASP.NET Core Identity
+- JWT authentication
+- Role-based authorization
+- Permission-based authorization
+- FluentValidation where appropriate
+- Swagger / OpenAPI
+
+### Database
+- PostgreSQL
+- Npgsql
+- EF Core migrations
+- One PostgreSQL Server instance
+- Proper relational data modeling
+- Tenant-aware data ownership
+
+### Infrastructure
+- YARP API Gateway
+- Docker and Docker Compose
+- Redis where justified
+- Nginx where required
+- Structured logging
+- Health checks
+
+Production Kubernetes deployment is outside V0.0.
+
+## 2. Architecture
+
+Use a scalable, modular, microservices-oriented architecture.
+
+Every service must have clearly defined:
+- Business responsibility.
+- Data ownership.
+- API contracts.
+- Dependencies.
+- Internal project structure.
+- Authorization requirements.
+
+Do not create meaningless services or empty projects.
+
+The service boundaries must be documented and validated before implementation.
+
+Use one PostgreSQL Server instance. Separate service data ownership logically, using appropriately isolated databases or schemas within that server according to the documented architecture.
+
+Do not allow services unrestricted access to each other's private database tables.
+
+## 3. Complete Backend Service Catalog
+
+The agreed initial backend service catalog is:
+
+1. Identity
+2. TenantManagement
+3. PlatformAdministration
+4. PharmacyManagement
+5. PharmaceuticalManagement
+6. ProductManagement
+7. InventoryManagement
+8. SalesManagement
+9. PurchasingManagement
+10. FinanceManagement
+11. CustomerManagement
+12. LaboratoryManagement
+13. NotificationManagement
+14. ReportingManagement
+15. AuditLogging
+16. FileManagement
+
+Also include:
+
+- API Gateway.
+- SharedKernel.
+- SharedContracts.
+- Common.
+- Observability.
+- ServiceDefaults.
+- Unit Tests.
+- Integration Tests.
+- Architecture Tests.
+- Functional Tests.
+
+Do not invent additional business requirements or duplicate service responsibilities.
+
+---
+
+# PART 2 — COMPLETE BACKEND STRUCTURE
+
+## 4. Standard Internal Structure
+
+Every independently deployable service must use the following layered structure:
+
+```text
+ServiceName/
+├── ServiceName.Api/
+│   ├── Controllers/
+│   ├── Middleware/
+│   ├── Filters/
+│   ├── Extensions/
+│   ├── Configuration/
+│   ├── HealthChecks/
+│   ├── Properties/
+│   ├── Program.cs
+│   ├── appsettings.json
+│   ├── appsettings.Development.json
+│   └── ServiceName.Api.csproj
+│
+├── ServiceName.Application/
+│   ├── Abstractions/
+│   ├── Features/
+│   │   └── FeatureName/
+│   │       ├── Commands/
+│   │       ├── Queries/
+│   │       ├── Handlers/
+│   │       ├── Validators/
+│   │       └── DTOs/
+│   ├── Behaviors/
+│   ├── Mappings/
+│   ├── Exceptions/
+│   ├── DependencyInjection.cs
+│   └── ServiceName.Application.csproj
+│
+├── ServiceName.Domain/
+│   ├── Entities/
+│   ├── ValueObjects/
+│   ├── Enums/
+│   ├── Events/
+│   ├── Exceptions/
+│   ├── Interfaces/
+│   ├── Specifications/
+│   └── ServiceName.Domain.csproj
+│
+├── ServiceName.Infrastructure/
+│   ├── Persistence/
+│   │   ├── Configurations/
+│   │   ├── Migrations/
+│   │   ├── Repositories/
+│   │   └── ServiceNameDbContext.cs
+│   ├── ExternalServices/
+│   ├── Integrations/
+│   ├── Messaging/
+│   ├── Caching/
+│   ├── Security/
+│   ├── DependencyInjection.cs
+│   └── ServiceName.Infrastructure.csproj
+│
+└── ServiceName.Contracts/
+    ├── Requests/
+    ├── Responses/
+    ├── Events/
+    ├── Enums/
+    └── ServiceName.Contracts.csproj
+```
+
+Every project and file must have a real responsibility. Do not create empty placeholder files.
+
+## 5. Identity Service — Mandatory Detailed Structure
+
+Identity is the security foundation of eClinic.
+
+It owns:
+
+- Users.
+- Authentication.
+- Password security metadata.
+- Identity roles.
+- Permissions.
+- Role-permission assignments.
+- User-role assignments.
+- Refresh tokens.
+- User sessions.
+- Login history.
+- Authentication security events.
+
+It does not own tenant business profiles, sales, inventory, finance, laboratory records or other business data.
+
+The complete logical structure must include:
+
+```text
+Identity/
+├── Identity.Api/
+│   ├── Controllers/
+│   │   ├── AuthController.cs
+│   │   ├── UsersController.cs
+│   │   ├── RolesController.cs
+│   │   ├── PermissionsController.cs
+│   │   ├── PasswordController.cs
+│   │   ├── SessionsController.cs
+│   │   └── SecurityController.cs
+│   ├── Middleware/
+│   ├── Filters/
+│   ├── Extensions/
+│   ├── Configuration/
+│   │   ├── JwtOptions.cs
+│   │   └── SecurityOptions.cs
+│   ├── HealthChecks/
+│   ├── Properties/
+│   ├── Program.cs
+│   ├── appsettings.json
+│   ├── appsettings.Development.json
+│   └── Identity.Api.csproj
+│
+├── Identity.Application/
+│   ├── Abstractions/
+│   │   ├── IJwtTokenService.cs
+│   │   ├── IRefreshTokenService.cs
+│   │   ├── ICurrentUserService.cs
+│   │   ├── IUserService.cs
+│   │   ├── IRoleService.cs
+│   │   ├── IPermissionService.cs
+│   │   ├── ISessionService.cs
+│   │   └── IIdentityAuditPublisher.cs
+│   ├── Features/
+│   │   ├── Authentication/
+│   │   │   ├── Login/
+│   │   │   ├── Logout/
+│   │   │   ├── RefreshToken/
+│   │   │   ├── RevokeToken/
+│   │   │   └── GetCurrentUser/
+│   │   ├── Users/
+│   │   │   ├── CreateUser/
+│   │   │   ├── UpdateUser/
+│   │   │   ├── ActivateUser/
+│   │   │   ├── DeactivateUser/
+│   │   │   ├── AssignRole/
+│   │   │   ├── GetUserById/
+│   │   │   └── GetUsers/
+│   │   ├── Roles/
+│   │   │   ├── CreateRole/
+│   │   │   ├── UpdateRole/
+│   │   │   ├── DeleteRole/
+│   │   │   └── AssignPermissions/
+│   │   ├── Permissions/
+│   │   ├── PasswordManagement/
+│   │   │   ├── ChangePassword/
+│   │   │   ├── ResetPassword/
+│   │   │   ├── ForcePasswordChange/
+│   │   │   └── CompleteFirstLogin/
+│   │   ├── Sessions/
+│   │   └── Security/
+│   ├── Behaviors/
+│   ├── Mappings/
+│   ├── Exceptions/
+│   ├── DependencyInjection.cs
+│   └── Identity.Application.csproj
+│
+├── Identity.Domain/
+│   ├── Entities/
+│   │   ├── ApplicationUser.cs
+│   │   ├── ApplicationRole.cs
+│   │   ├── Permission.cs
+│   │   ├── RefreshToken.cs
+│   │   ├── UserSession.cs
+│   │   └── LoginHistory.cs
+│   ├── ValueObjects/
+│   ├── Enums/
+│   ├── Events/
+│   ├── Exceptions/
+│   ├── Interfaces/
+│   └── Identity.Domain.csproj
+│
+├── Identity.Infrastructure/
+│   ├── Persistence/
+│   │   ├── Configurations/
+│   │   ├── Migrations/
+│   │   ├── Repositories/
+│   │   └── IdentityDbContext.cs
+│   ├── Identity/
+│   │   ├── IdentityUserManager.cs
+│   │   └── IdentityRoleManager.cs
+│   ├── Security/
+│   │   ├── JwtTokenService.cs
+│   │   ├── RefreshTokenService.cs
+│   │   ├── PasswordService.cs
+│   │   ├── TokenHasher.cs
+│   │   └── CurrentUserService.cs
+│   ├── ExternalServices/
+│   ├── DependencyInjection.cs
+│   └── Identity.Infrastructure.csproj
+│
+└── Identity.Contracts/
+    ├── Requests/
+    ├── Responses/
+    ├── Events/
+    ├── Enums/
+    └── Identity.Contracts.csproj
+```
+
+Identity must use ASP.NET Core Identity for password hashing and standard identity management.
+
+JWT requirements:
+
+- Short-lived access tokens.
+- Secure refresh tokens.
+- Refresh-token rotation.
+- Revocation.
+- Expiration.
+- Issuer validation.
+- Audience validation.
+- Secure signing-key configuration.
+- No plain-text passwords or refresh tokens.
+
+## 6. Responsibilities of the Other Services
+
+### TenantManagement
+Owns tenant records, business type, tenant status, tenant profile, membership relationships, configuration and tenant lifecycle.
+
+### PlatformAdministration
+Owns public business applications, review decisions, approval/rejection workflow, platform configuration and provisioning orchestration.
+
+### PharmacyManagement
+Owns Pharmacy business profiles and Pharmacy-specific configuration.
+
+### PharmaceuticalManagement
+Owns Pharmaceutical business profiles and Pharmaceutical-specific configuration.
+
+### ProductManagement
+Owns product and medicine master data, categories, identifiers, units and product classifications.
+
+### InventoryManagement
+Owns stock balances, stock movements, batch records, expiry dates, adjustments, reorder levels and inventory summaries.
+
+### SalesManagement
+Owns sales, sale items, POS workflows, invoices, receipts, discounts and sale history for both business types.
+
+### PurchasingManagement
+Owns purchase orders, purchases, purchase items, goods receiving and purchase status.
+
+### FinanceManagement
+Owns income, expenses, payments, receivables, payables, financial transactions and financial calculations.
+
+### CustomerManagement
+Owns customer profiles, contact information and customer account records. Supplier ownership must be explicitly assigned to one service and not duplicated.
+
+### LaboratoryManagement
+Owns Pharmacy laboratory patient records, tests, results and reports.
+
+### NotificationManagement
+Owns in-app notifications, read/unread state and notification preferences.
+
+### ReportingManagement
+Owns report definitions, report execution metadata, analytics aggregation and dashboard reporting workflows.
+
+### AuditLogging
+Owns audit events, actor information, action records, timestamps and authorized audit queries.
+
+### FileManagement
+Owns file metadata, upload records, document references, storage integration and file access authorization.
+
+Each service must follow the standard internal project structure and contain its actual implementation, database configuration, contracts, validation and tests.
+
+---
+
+# PART 3 — FRONTEND AND FULL PLATFORM
+
+## 7. Frontend Structure
+
+```text
+frontend/
+├── public/
+│   └── assets/
+│       ├── branding/
+│       ├── images/
+│       └── icons/
+├── src/
+│   ├── app/
+│   │   ├── router/
+│   │   ├── providers/
+│   │   ├── layouts/
+│   │   └── configuration/
+│   ├── core/
+│   │   ├── api/
+│   │   ├── auth/
+│   │   ├── permissions/
+│   │   ├── hooks/
+│   │   ├── constants/
+│   │   └── utilities/
+│   ├── shared/
+│   │   ├── components/
+│   │   ├── forms/
+│   │   ├── tables/
+│   │   ├── charts/
+│   │   ├── dialogs/
+│   │   ├── notifications/
+│   │   ├── navigation/
+│   │   ├── themes/
+│   │   └── types/
+│   ├── modules/
+│   │   ├── public-website/
+│   │   ├── super-admin/
+│   │   ├── pharmacy/
+│   │   └── pharmaceutical/
+│   ├── assets/
+│   ├── styles/
+│   ├── types/
+│   └── main.tsx
+├── tests/
+├── .env.example
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```
+
+Each module must have appropriately organized pages, components, services, hooks and types.
+
+## 8. Public Website
+
+Pages:
+
+- Home
+- About Us
+- Features
+- Solutions
+- Contact Us
+- Apply Now
+- Application Status
+- Login
+- Privacy Policy
+- Terms & Conditions
+
+Page names remain English. Public website content must be in understandable Somali.
+
+Home page must summarize the main contents of all important pages.
+
+Apply Now must support Pharmacy and Pharmaceutical applications.
+
+Do not invent contact details or social links.
+
+## 9. Super Admin Dashboard
+
+Modules:
+
+- Platform Dashboard.
+- Applications.
+- Tenant Management.
+- Pharmacy Accounts.
+- Pharmaceutical Accounts.
+- Account Management.
+- Reports.
+- Notifications.
+- Audit Logs.
+- File Management.
+- System Configuration.
+- Settings.
+- Recently Actions.
+
+MI'AH ICT Solutions is the platform owner.
+
+Super Admin can review, approve and reject applications, create tenants manually, manage accounts and view platform-level information.
+
+No subscription system or subscription billing.
+
+## 10. Pharmacy Dashboard
+
+Modules:
+
+1. Dashboard.
+2. Products / Medicine Management.
+3. Inventory.
+4. Batch & Expiry.
+5. Sales & POS.
+6. Customers.
+7. Suppliers.
+8. Purchasing.
+9. Finance & Accounting.
+10. Expenses.
+11. Reports & Analytics.
+12. Notifications & Alerts.
+13. Laboratory Reports.
+14. Settings.
+15. Recently Actions.
+
+Laboratory workflow:
+
+- Register patient.
+- Register test.
+- Record results.
+- Generate report.
+- Preview report.
+- Share report through a controlled or simulated WhatsApp workflow.
+
+Finance Overview contains exactly three independent charts:
+
+- Total Revenue.
+- Total Expenses.
+- Net Profit.
+
+One shared Weekly / Monthly / Yearly filter in the top-right of the Finance Overview header.
+
+Finance Overview appears above Pharmacy & Lab Operations Pipeline.
+
+## 11. Pharmaceutical Dashboard
+
+Modules:
+
+1. Dashboard.
+2. Products.
+3. Inventory.
+4. Batch & Expiry.
+5. Sales & POS.
+6. Customers.
+7. Suppliers.
+8. Purchasing.
+9. Finance & Accounting.
+10. Expenses.
+11. Reports & Analytics.
+12. Notifications & Alerts.
+13. Settings.
+14. Recently Actions.
+
+Pharmaceutical POS must support product search, categories, cart, quantities, pricing, discounts, customers, cash/credit sales, invoices, receipts, stock deduction and sales history.
+
+Finance Overview contains:
+
+- Total Revenue.
+- Total Expenses.
+- Net Profit.
+
+One shared Weekly / Monthly / Yearly filter.
+
+Finance Overview appears above Supply & Invoice Pipeline.
+
+## 12. Shared UI and Branding
+
+Official brand: **eClinic by MI'AH ICT Solutions**.
+
+Use the supplied official logo. Preserve its original transparency, proportions and colors.
+
+The logo must be clearly visible and horizontally centered in every dashboard sidebar.
+
+Themes:
+
+- Light Theme is default.
+- Dark Theme is also supported.
+- Light Theme sidebar is Light Gray.
+- Dark Theme is professionally designed.
+
+Brand colors:
+
+- Navy: `#1E396A`
+- Orange: `#F05D21`
+- Secondary Blue: `#396BA4`
+- White: `#FFFFFF`
+- Light Gray: `#F4F6F9`
+
+Dashboards are English-only. Do not include a language selector.
+
+Public website copy remains Somali.
+
+Use consistent spacing, typography, components and responsive layouts.
+
+---
+
+# PART 4 — MULTI-TENANCY AND BUSINESS RULES
+
+## 13. Mandatory Tenant Isolation
+
+Three access levels:
+
+1. MI'AH ICT Solutions — Super Admin.
+2. Pharmacy tenants.
+3. Pharmaceutical tenants.
+
+Rules:
+
+- A Pharmacy must never access another Pharmacy's data.
+- A Pharmaceutical tenant must never access another Pharmaceutical tenant's data.
+- Pharmacy and Pharmaceutical data must remain separated.
+- Tenant context must be validated server-side.
+- Never trust a TenantId supplied by the client.
+- Background jobs and reporting must enforce tenant restrictions.
+- Every service must enforce its own authorization.
+
+Write automated tests proving that unauthorized cross-tenant access is rejected.
+
+## 14. Authentication and Provisioning
+
+Implement:
+
+- Secure login and logout.
+- ASP.NET Core Identity.
+- JWT.
+- Refresh tokens.
+- Role-based authorization.
+- Permission-based authorization.
+- Password change.
+- Password reset.
+- Account activation/deactivation.
+- First-login forced password change.
+- Login history.
+- Security events.
+
+Application approval workflow:
+
+1. Applicant submits application.
+2. PlatformAdministration stores the application.
+3. Super Admin reviews it.
+4. Super Admin approves or rejects it.
+5. On approval, the system provisions the tenant through TenantManagement.
+6. An administrator account is created through Identity.
+7. Initial credentials are generated securely.
+8. Credential delivery is handled through the approved simulated or configured WhatsApp workflow.
+9. First login requires password change.
+
+Manual tenant creation by Super Admin must also be supported.
+
+Do not add subscription billing.
+
+## 15. Shared CRUD, Notifications and Audit
+
+Applicable modules must support:
+
+- Create.
+- View.
+- Edit.
+- Delete.
+
+Delete must require confirmation.
+
+Use soft deletion or archival where business integrity requires it.
+
+Internal notifications must be in-app only.
+
+Examples include low stock and near-expiry alerts.
+
+Recently Actions must exist on all three dashboards.
+
+Audit access must follow platform and tenant boundaries. Never store credentials or tokens in audit records.
+
+---
+
+# PART 5 — THREE-DAY EXECUTION PLAN
+
+## DAY 1 — COMPLETE STRUCTURE, ARCHITECTURE AND CORE FOUNDATION
+
+<text>Primary objective: Establish the correct full-project structure and make the core application foundation build successfully.</text>
+
+### Morning / First Development Block
+
+**1. Repository Audit**
+
+- Inspect the complete existing repository.
+- Identify completed, partial and missing features.
+- Inspect dependencies and build configuration.
+- Identify existing code that must be preserved.
+- Create a safe Git checkpoint.
+
+**2. Final Architecture**
+
+- Confirm the backend service catalog.
+- Confirm service boundaries.
+- Document service dependencies.
+- Document database ownership.
+- Define the Identity and TenantManagement relationship.
+- Document API Gateway responsibilities.
+
+### Second Development Block
+
+**3. Full Project Restructuring**
+
+Create the complete agreed folder structure:
+
+- Frontend.
+- Backend.
+- All backend service directories.
+- API Gateway.
+- Shared Building Blocks.
+- Database.
+- Infrastructure.
+- Scripts.
+- Documentation.
+- Tests.
+- GitHub workflows.
+
+Move existing code safely into its correct location.
+
+**4. Create Backend Solution**
+
+- Create `eClinic.sln`.
+- Create the required `.csproj` files.
+- Configure project references.
+- Configure common build properties.
+- Configure environment-specific settings.
+- Verify dependency direction.
+- Configure package versions consistently.
+
+### Third Development Block
+
+**5. Identity Foundation**
+
+Implement:
+
+- ApplicationUser.
+- ApplicationRole.
+- Permission model.
+- IdentityDbContext.
+- ASP.NET Core Identity registration.
+- JWT configuration.
+- Authentication middleware.
+- Login.
+- Logout.
+- Current user.
+- Refresh token foundation.
+- Password policies.
+
+**6. Tenant Foundation**
+
+Implement:
+
+- Tenant model.
+- Tenant types.
+- Tenant statuses.
+- Tenant membership.
+- Tenant context.
+- Server-side tenant validation.
+- Tenant authorization foundation.
+
+### Day 1 Completion Criteria
+
+Day 1 is complete only when:
+
+- Full target folder structure exists.
+- Existing working code has been preserved.
+- Backend solution builds.
+- Frontend builds.
+- Identity can be configured and initialized.
+- Database connection works.
+- Initial migrations can be generated and applied.
+- Basic authentication workflow can be tested.
+- Tenant context is established.
+- Architecture documentation exists.
+- No unexplained build errors remain.
+
+If a requirement cannot be completed, record the exact blocker and its impact.
+
+---
+
+## DAY 2 — BACKEND SERVICES AND CORE BUSINESS WORKFLOWS
+
+<text>Primary objective: Implement the backend business functionality and connect the services through documented contracts.</text>
+
+### First Development Block
+
+**1. Complete Identity**
+
+Implement and verify:
+
+- Login.
+- Logout.
+- Token refresh.
+- Token revocation.
+- Current user.
+- User creation.
+- User update.
+- User activation/deactivation.
+- Roles.
+- Permissions.
+- Password change.
+- Password reset.
+- First-login password change.
+- Session management.
+- Login history.
+
+**2. Tenant and Platform Administration**
+
+Implement:
+
+- Tenant creation.
+- Tenant update.
+- Tenant activation/deactivation.
+- Tenant listing.
+- Application submission.
+- Application review.
+- Approval/rejection.
+- Tenant provisioning orchestration.
+- Initial administrator creation.
+
+### Second Development Block
+
+**3. Core Business Services**
+
+Implement and connect:
+
+- PharmacyManagement.
+- PharmaceuticalManagement.
+- ProductManagement.
+- InventoryManagement.
+- SalesManagement.
+- PurchasingManagement.
+- CustomerManagement.
+
+Required end-to-end workflows:
+
+- Create product.
+- Add inventory.
+- Record batch and expiry.
+- Create sale.
+- Calculate totals.
+- Deduct stock.
+- Generate invoice.
+- Register customer.
+- Record purchase.
+- Receive purchased stock.
+
+### Third Development Block
+
+**4. Finance and Supporting Services**
+
+Implement:
+
+- FinanceManagement.
+- LaboratoryManagement.
+- NotificationManagement.
+- ReportingManagement.
+- AuditLogging.
+- FileManagement.
+
+Required workflows:
+
+- Record expenses.
+- Record payments.
+- Calculate revenue.
+- Calculate expenses.
+- Calculate net profit.
+- Produce finance summaries.
+- Register laboratory patient.
+- Register test.
+- Record results.
+- Generate laboratory report.
+- Create in-app notifications.
+- Record audit events.
+- Upload and retrieve authorized files.
+
+**5. API Gateway**
+
+Configure YARP routes to the implemented services.
+
+Ensure authentication and request forwarding work correctly.
+
+Do not use gateway routing as a substitute for service authorization.
+
+### Day 2 Completion Criteria
+
+- All agreed service projects have been created.
+- All services have documented responsibilities.
+- Core business APIs are implemented.
+- Database migrations are available.
+- Services use correct contracts.
+- Authentication and authorization are enforced.
+- Important business workflows can be exercised.
+- Tenant isolation tests pass for implemented endpoints.
+- Swagger documents available APIs.
+- No service is marked complete merely because its project exists.
+
+---
+
+## DAY 3 — FRONTEND COMPLETION, INTEGRATION AND FINAL VERIFICATION
+
+<text>Primary objective: Deliver a connected full eClinic application with verified workflows and documentation.</text>
+
+### First Development Block
+
+**1. Frontend Foundation**
+
+Implement and verify:
+
+- Application routing.
+- Shared layouts.
+- Shared components.
+- Authentication integration.
+- API client.
+- Authorization-aware routes.
+- Theme provider.
+- Form validation.
+- Error handling.
+- Loading states.
+- Responsive layouts.
+
+**2. Public Website**
+
+Complete:
+
+- Home.
+- About Us.
+- Features.
+- Solutions.
+- Contact Us.
+- Apply Now.
+- Application Status.
+- Login.
+- Privacy Policy.
+- Terms & Conditions.
+
+Ensure Somali content and English page names.
+
+### Second Development Block
+
+**3. Super Admin Dashboard**
+
+Connect and verify:
+
+- Platform overview.
+- Applications.
+- Tenant management.
+- Account management.
+- Reports.
+- Notifications.
+- Audit Logs.
+- File Management.
+- Settings.
+- Recently Actions.
+
+**4. Pharmacy Dashboard**
+
+Connect and verify:
+
+- Dashboard.
+- Products.
+- Inventory.
+- Batch & Expiry.
+- Sales & POS.
+- Customers.
+- Suppliers.
+- Purchasing.
+- Finance.
+- Expenses.
+- Reports.
+- Notifications.
+- Laboratory Reports.
+- Settings.
+- Recently Actions.
+
+**5. Pharmaceutical Dashboard**
+
+Connect and verify:
+
+- Dashboard.
+- Products.
+- Inventory.
+- Batch & Expiry.
+- Sales & POS.
+- Customers.
+- Suppliers.
+- Purchasing.
+- Finance.
+- Expenses.
+- Reports.
+- Notifications.
+- Settings.
+- Recently Actions.
+
+### Third Development Block
+
+**6. Full Integration Testing**
+
+Verify:
+
+- Frontend-to-API communication.
+- API-to-database communication.
+- Login and logout.
+- Refresh tokens.
+- Role and permission enforcement.
+- Tenant isolation.
+- Application approval.
+- Tenant provisioning.
+- Product management.
+- Inventory operations.
+- Sales and stock deduction.
+- Purchasing and stock receiving.
+- Financial calculations.
+- Laboratory report workflow.
+- Notifications.
+- Audit logging.
+- File access.
+
+**7. Final Quality Assurance**
+
+Run:
+
+- Frontend production build.
+- TypeScript checks.
+- Frontend tests.
+- Backend solution build.
+- Backend unit tests.
+- Integration tests.
+- Architecture tests.
+- Database migration verification.
+- Docker Compose startup test.
+- API health checks.
+- End-to-end critical workflows.
+
+Fix all reproducible errors discovered.
+
+**8. Final Documentation**
+
+Update:
+
+- README.
+- Full project structure.
+- Backend service catalog.
+- Identity documentation.
+- Architecture diagrams.
+- Service dependencies.
+- Database documentation.
+- API documentation.
+- Setup instructions.
+- Environment variables.
+- Local execution commands.
+- Testing instructions.
+
+### Day 3 Completion Criteria
+
+The final project must:
+
+- Have the complete agreed repository structure.
+- Preserve approved frontend design and branding.
+- Have a working backend foundation.
+- Have a working PostgreSQL configuration.
+- Have integrated frontend and backend functionality.
+- Have the implemented business workflows operating.
+- Enforce authentication and tenant isolation.
+- Pass the applicable automated tests.
+- Build successfully.
+- Start through the documented local development procedure.
+- Have accurate and updated documentation.
+
+---
+
+# PART 6 — QUALITY GATES AND ACCEPTANCE TESTS
+
+## 16. No False Completion
+
+A task cannot be marked complete because:
+
+- A folder exists.
+- A file exists.
+- A controller returns HTTP 200.
+- A button is visible.
+- A chart displays hardcoded data.
+- A frontend page renders.
+- A database table has been created.
+
+A task is complete only when its actual behavior has been implemented and verified.
+
+## 17. Required Quality Gates
+
+### Gate A — Code Quality
+
+- No unresolved compiler errors.
+- No unresolved TypeScript errors.
+- No broken project references.
+- No missing dependencies.
+- No accidental duplicate implementations.
+- No untracked secrets.
+- No unnecessary placeholder code.
+
+### Gate B — Database
+
+- Migrations generate successfully.
+- Migrations apply successfully.
+- Relationships and constraints are valid.
+- Financial fields use suitable precision.
+- Tenant ownership is correctly enforced.
+- Development seed data is valid.
+
+### Gate C — API
+
+- Routes are correct.
+- Request validation works.
+- Authorization works.
+- Error responses are consistent.
+- Swagger reflects implemented endpoints.
+- Database operations persist correctly.
+
+### Gate D — Security
+
+- Passwords are securely hashed.
+- JWT validation works.
+- Refresh tokens are protected.
+- Unauthorized requests are rejected.
+- Tenant isolation is tested.
+- Sensitive information is not exposed.
+- Secrets are stored in environment configuration.
+
+### Gate E — Frontend
+
+- Production build succeeds.
+- Pages render correctly.
+- Forms validate.
+- Loading and error states work.
+- Buttons perform their advertised actions.
+- API calls use real backend functionality.
+- Light and Dark Themes work.
+- Responsive layouts are verified.
+
+### Gate F — Business Logic
+
+- Sales calculations are correct.
+- Stock deduction is correct.
+- Purchase receiving updates inventory correctly.
+- Financial calculations use correct underlying data.
+- Laboratory records are tenant-protected.
+- Reports respect authorization.
+- CRUD actions update related data consistently.
+
+## 18. Error Handling and Regression Prevention
+
+For every identified issue:
+
+1. Reproduce the issue.
+2. Identify the root cause.
+3. Correct the underlying implementation.
+4. Add or update an appropriate test.
+5. Rerun the relevant tests.
+6. Rerun the overall build when necessary.
+7. Record the result.
+
+Do not hide errors by suppressing exceptions, disabling tests or weakening compiler settings.
+
+Do not use temporary hardcoded data to conceal missing backend functionality.
+
+Do not claim that a test passed if it was not executed.
+
+## 19. Development Prioritization
+
+If time becomes constrained:
+
+1. Preserve security and tenant isolation.
+2. Complete the foundational architecture.
+3. Complete core backend functionality.
+4. Connect the primary user workflows.
+5. Complete the frontend integration.
+6. Complete automated verification.
+7. Complete secondary polish and documentation.
+
+Do not sacrifice data integrity, security or correctness just to meet a deadline.
+
+Do not silently reduce the agreed scope.
+
+If a requirement cannot be delivered within the three-day sprint, report it clearly, explain the reason and provide the remaining work list.
+
+---
+
+# PART 7 — REQUIRED DAILY REPORTS
+
+## 20. End-of-Day Report
+
+At the end of each day, provide a factual report with:
+
+**1. Completed Work**
+- Features implemented.
+- Services implemented.
+- Files and projects created.
+- Existing files modified or moved.
+
+**2. Verification**
+- Build results.
+- Test results.
+- Database migration results.
+- API health results.
+- Integration results.
+
+**3. Outstanding Work**
+- Incomplete features.
+- Known bugs.
+- Technical blockers.
+- Dependencies.
+
+**4. Next-Day Tasks**
+- Exact next tasks.
+- Expected outcomes.
+- Priority.
+
+Never report a task as completed unless its implementation and verification have been performed.
+
+## 21. Final Day 3 Delivery Report
+
+At the end of Day 3, provide:
+
+- Final repository structure.
+- Implemented services.
+- Implemented frontend modules.
+- Database status.
+- Available API endpoints.
+- Authentication status.
+- Tenant isolation test results.
+- Frontend build result.
+- Backend build result.
+- Automated test results.
+- Docker startup result.
+- Known issues.
+- Outstanding work, if any.
+- Exact commands to run the complete application locally.
+
+Provide a clear distinction between:
+
+- Completed and verified.
+- Implemented but not fully verified.
+- Not yet implemented.
+
+---
+
+# FINAL INSTRUCTION
+
+Start immediately with Day 1.
+
+Inspect the actual `eClinic-Erp` repository and work on the existing source code.
+
+Complete the three-day sprint in the defined order.
+
+Do not spend the entire sprint creating folders or documentation without implementing working functionality.
+
+Do not rush by creating superficial implementations that only appear complete.
+
+The goal is to deliver the strongest possible complete, integrated and verified eClinic ERP project within three days.
+
+**The three-day deadline is a delivery target, not permission to compromise security, data integrity, architecture or software quality.**
+
+Only declare the project fully completed when the required functionality has been implemented, built, tested and verified with evidence.

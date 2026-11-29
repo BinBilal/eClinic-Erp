@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>eClinic.PurchasingManagement.Api</AssemblyName>
+    <RootNamespace>eClinic.PurchasingManagement.Api</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PurchasingManagement.Application\PurchasingManagement.Application.csproj" />
+    <ProjectReference Include="..\PurchasingManagement.Infrastructure\PurchasingManagement.Infrastructure.csproj" />
+    <ProjectReference Include="..\PurchasingManagement.Contracts\PurchasingManagement.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\ServiceDefaults\ServiceDefaults.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Observability\Observability.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

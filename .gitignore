@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+!.env.bootstrap.example
+backups/
+*.credentials.json
+*.dump
+*.bak

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -14,19 +15,21 @@ import {
   KeyRound,
   LayoutDashboard,
   Lock,
+  Play,
   Plus,
   Search as SearchIcon,
   Settings as SettingsIcon,
   ShieldCheck,
   Sliders,
   Trash2,
+  Upload,
   Users,
   XCircle,
 } from 'lucide-react';
+import { ErrorRetryPanel, LoadingPanel } from '../../components/ui/AsyncState';
 import {
-  DonutOverviewChart,
   DistributionBreakdown,
-  SimpleBarChart,
+  DonutOverviewChart,
 } from '../../components/ui/Charts';
 import { DashboardShell, SidebarNavItem } from '../../components/ui/DashboardShell';
 import { ColumnDef, DataTable } from '../../components/ui/DataTable';
@@ -40,22 +43,44 @@ import {
 } from '../../components/ui/NexoraWidgets';
 import { RecentlyActionsCard } from '../../components/ui/RecentlyActionsCard';
 import { StatusLabel } from '../../components/ui/StatusLabel';
-import { useDemoStore } from '../../store/demoStore';
+import { ApiError } from '../../core/api/apiClient';
 import {
-  AccountRecord,
-  AccountStatus,
-  ApplicationRecord,
-  ApplicationStatus,
-  AuditLogRecord,
-  BusinessType,
-  ExperienceRole,
-  PlatformFileRecord,
-  TenantRecord,
-  TenantStatus,
-} from '../../types/erp';
+  auditService,
+  filesService,
+  identityService,
+  notificationsService,
+  platformService,
+  reportsService,
+  tenantsService,
+} from '../../core/api/services';
+import type {
+  ApproveApplicationResultDto,
+  AuditTrailEntryDto,
+  BusinessApplicationDto,
+  InAppNotificationDto,
+  PlatformDashboardDto,
+  PlatformSettingsDto,
+  RecentActionDto,
+  ReportDefinitionDto,
+  ReportExecutionLogDto,
+  ReportSummaryDto,
+  RoleDto,
+  StoredFileDto,
+  TenantResponse,
+} from '../../core/api/services/types';
+import { useAuth } from '../../core/auth/AuthContext';
+import {
+  AuthUserDto,
+  formatTenantStatusLabel,
+  normalizeTenantStatus,
+  normalizeTenantType,
+  toTenantStatusCode,
+  toTenantTypeCode,
+} from '../../core/auth/authTypes';
+import { AuditLogRecord, BusinessType, ExperienceRole, NotificationRecord } from '../../types/erp';
 
 interface SuperAdminDashboardProps {
-  onSwitchExperience: (role: ExperienceRole) => void;
+  onNavigateRole: (role: ExperienceRole) => void;
 }
 
 type SuperAdminPage =
@@ -112,171 +137,301 @@ const PAGE_TITLES: Record<SuperAdminPage, string> = {
   settings: 'Platform Settings',
 };
 
-export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
-  onSwitchExperience,
-}) => {
-  const {
-    state,
-    verifyApplication,
-    approveApplication,
-    rejectApplication,
-    updateApplication,
-    deleteApplication,
-    toggleTenantStatus,
-    updateTenant,
-    deleteTenant,
-    createTenantWithAccount,
-    createAccount,
-    updateAccount,
-    deleteAccount,
-    resetAccountPassword,
-    updatePlatformFile,
-    deletePlatformFile,
-    updateSystemConfig,
-    markNotificationRead,
-    markAllNotificationsRead,
-    restoreSampleData,
-  } = useDemoStore();
+function generateCsprngTempPassword(length = 16): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const special = '!@#$%^&*-_';
+  const all = upper + lower + digits + special;
+  const pick = (chars: string, byte: number) => chars[byte % chars.length];
+
+  const bytes = new Uint32Array(length);
+  crypto.getRandomValues(bytes);
+
+  const chars: string[] = [
+    pick(upper, bytes[0]),
+    pick(lower, bytes[1]),
+    pick(digits, bytes[2]),
+    pick(special, bytes[3]),
+  ];
+  for (let i = 4; i < length; i++) {
+    chars.push(pick(all, bytes[i]));
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[i] % (i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onNavigateRole }) => {
+  const { user, logout } = useAuth();
 
   const [activePage, setActivePage] = useState<SuperAdminPage>('dashboard');
   const [globalSearch, setGlobalSearch] = useState('');
-  const [dateRange, setDateRange] = useState('Nov 19 – Nov 26, 2026');
+  const [dateRange, setDateRange] = useState('Current Month');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  // Applications filters & modals
-  const [appStatusFilter, setAppStatusFilter] = useState<'All' | ApplicationStatus>('All');
-  const [appTypeFilter, setAppTypeFilter] = useState<'All' | BusinessType>('All');
-  const [selectedApp, setSelectedApp] = useState<ApplicationRecord | null>(null);
-  const [editingApp, setEditingApp] = useState<ApplicationRecord | null>(null);
-  const [editAppForm, setEditAppForm] = useState({
-    businessName: '',
-    businessType: 'Pharmacy' as BusinessType,
-    ownerName: '',
-    email: '',
-    phone: '',
-    city: '',
-    address: '',
-    registrationNumber: '',
-    licenseNumber: '',
-    facilityDetail: '',
-    notes: '',
-  });
-  const [deleteTargetApp, setDeleteTargetApp] = useState<ApplicationRecord | null>(null);
-  const [rejectModalApp, setRejectModalApp] = useState<ApplicationRecord | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const [dashboardStats, setDashboardStats] = useState<PlatformDashboardDto | null>(null);
+  const [applications, setApplications] = useState<BusinessApplicationDto[]>([]);
+  const [tenants, setTenants] = useState<TenantResponse[]>([]);
+  const [accounts, setAccounts] = useState<AuthUserDto[]>([]);
+  const [roles, setRoles] = useState<RoleDto[]>([]);
+  const [notifications, setNotifications] = useState<InAppNotificationDto[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [auditEntries, setAuditEntries] = useState<AuditTrailEntryDto[]>([]);
+  const [recentActions, setRecentActions] = useState<RecentActionDto[]>([]);
+  const [storedFiles, setStoredFiles] = useState<StoredFileDto[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettingsDto | null>(null);
 
-  // Simulated provisioning modal after approval or manual tenant creation
-  const [provisionSummary, setProvisionSummary] = useState<{
-    tenant: TenantRecord;
-    account: AccountRecord;
-    source: 'Application Approval' | 'Manual Provisioning';
+  const [reportSummary, setReportSummary] = useState<ReportSummaryDto | null>(null);
+  const [reportCatalog, setReportCatalog] = useState<ReportDefinitionDto[]>([]);
+  const [reportExecutions, setReportExecutions] = useState<ReportExecutionLogDto[]>([]);
+  const [reportPeriod, setReportPeriod] = useState<'weekly' | 'monthly' | 'yearly'>('monthly');
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Applications filters & modals
+  const [appStatusFilter, setAppStatusFilter] = useState('All');
+  const [appTypeFilter, setAppTypeFilter] = useState<'All' | BusinessType>('All');
+  const [selectedApp, setSelectedApp] = useState<BusinessApplicationDto | null>(null);
+  const [rejectModalApp, setRejectModalApp] = useState<BusinessApplicationDto | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [processingAppId, setProcessingAppId] = useState<string | null>(null);
+
+  const [provisionSummary, setProvisionSummary] = useState<ApproveApplicationResultDto | null>(
+    null
+  );
+  const [oneTimeAccountCredential, setOneTimeAccountCredential] = useState<{
+    email: string;
+    temporaryPassword: string;
+    actionLabel: string;
   } | null>(null);
 
-  // Tenant details, edit, delete & manual creation modal
-  const [selectedTenant, setSelectedTenant] = useState<TenantRecord | null>(null);
-  const [editingTenant, setEditingTenant] = useState<TenantRecord | null>(null);
+  // Tenant details, edit, creation modals
+  const [selectedTenant, setSelectedTenant] = useState<TenantResponse | null>(null);
+  const [editingTenant, setEditingTenant] = useState<TenantResponse | null>(null);
   const [editTenantForm, setEditTenantForm] = useState({
     businessName: '',
-    businessType: 'Pharmacy' as BusinessType,
     ownerName: '',
-    email: '',
-    phone: '',
+    contactPhone: '',
     city: '',
     address: '',
-    plan: '',
-    status: 'Active' as TenantStatus,
+    expiryAlertDays: 90,
+    lowStockThresholdDefault: 20,
   });
-  const [deleteTargetTenant, setDeleteTargetTenant] = useState<TenantRecord | null>(null);
   const [createTenantOpen, setCreateTenantOpen] = useState(false);
   const [newTenantForm, setNewTenantForm] = useState({
     businessName: '',
     businessType: 'Pharmacy' as BusinessType,
     ownerName: '',
-    email: '',
-    phone: '+252 61 ',
-    city: 'Mogadishu',
+    contactEmail: '',
+    contactPhone: '',
+    city: '',
     address: '',
     registrationNumber: '',
+    licenseNumber: '',
   });
+  const [savingTenant, setSavingTenant] = useState(false);
 
-  // Account creation, view, edit & delete modals
+  // Account creation, view, edit & reset modals
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [newAccountForm, setNewAccountForm] = useState({
-    tenantId: state.tenants[0]?.id || '',
-    fullName: '',
-    email: '',
-    role: 'Pharmacy Admin' as 'Pharmacy Admin' | 'Pharmaceutical Admin' | 'Super Admin',
-    requirePasswordChange: true,
-  });
-  const [viewingAccount, setViewingAccount] = useState<AccountRecord | null>(null);
-  const [editingAccount, setEditingAccount] = useState<AccountRecord | null>(null);
-  const [editAccountForm, setEditAccountForm] = useState({
     tenantId: '',
     fullName: '',
     email: '',
-    role: 'Pharmacy Admin' as 'Pharmacy Admin' | 'Pharmaceutical Admin' | 'Super Admin',
-    status: 'Active' as AccountStatus,
-    requirePasswordChange: false,
+    roleName: 'PharmacyAdmin',
+    temporaryPassword: '',
+    mustChangePassword: true,
   });
-  const [deleteTargetAccount, setDeleteTargetAccount] = useState<AccountRecord | null>(null);
-
-  // Platform Files & Audit Log modals
-  const [viewingFile, setViewingFile] = useState<PlatformFileRecord | null>(null);
-  const [editingFile, setEditingFile] = useState<PlatformFileRecord | null>(null);
-  const [editFileForm, setEditFileForm] = useState({
-    fileName: '',
-    category: 'License' as PlatformFileRecord['category'],
-    tenantName: '',
-    size: '',
+  const [viewingAccount, setViewingAccount] = useState<AuthUserDto | null>(null);
+  const [editingAccount, setEditingAccount] = useState<AuthUserDto | null>(null);
+  const [editAccountForm, setEditAccountForm] = useState({
+    fullName: '',
+    isActive: true,
   });
-  const [deleteTargetFile, setDeleteTargetFile] = useState<PlatformFileRecord | null>(null);
-  const [viewingAudit, setViewingAudit] = useState<AuditLogRecord | null>(null);
+  const [resetTargetAccount, setResetTargetAccount] = useState<AuthUserDto | null>(null);
+  const [resetTempPassword, setResetTempPassword] = useState('');
+  const [savingAccount, setSavingAccount] = useState(false);
 
-  // Reports tab & date filter
-  const [reportTab, setReportTab] = useState<
-    'tenants' | 'applications' | 'distribution' | 'growth' | 'activity'
-  >('tenants');
-  const [reportDateRange, setReportDateRange] = useState<'30d' | '90d' | 'ytd'>('ytd');
+  // Files & Audit Log modals
+  const [deleteTargetFile, setDeleteTargetFile] = useState<StoredFileDto | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [viewingAudit, setViewingAudit] = useState<AuditTrailEntryDto | null>(null);
 
   // System config draft
-  const [configDraft, setConfigDraft] = useState(state.systemConfig);
+  const [configDraft, setConfigDraft] = useState({
+    platformName: '',
+    supportEmail: '',
+    supportPhone: '',
+    defaultExpiryAlertDays: 90,
+    defaultLowStockThresholdPharmacy: 20,
+    defaultLowStockThresholdPharmaceutical: 50,
+    enforceFirstLoginPasswordChange: true,
+    allowPublicApplications: true,
+  });
+  const [savingConfig, setSavingConfig] = useState(false);
 
-  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+  const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ message: msg, type });
-    setTimeout(() => setToast(null), 4500);
-  };
+    setTimeout(() => setToast(null), 5000);
+  }, []);
 
-  const superNotifications = useMemo(
-    () => state.notifications.filter((n) => n.scope === 'super_admin'),
-    [state.notifications]
-  );
+  const loadPlatformData = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [
+        dashRes,
+        appsRes,
+        tenantsRes,
+        usersRes,
+        rolesRes,
+        notifRes,
+        unreadRes,
+        auditListRes,
+        recentRes,
+        filesRes,
+        settingsRes,
+        repSummaryRes,
+        repCatalogRes,
+        repExecRes,
+      ] = await Promise.all([
+        platformService.getDashboard().catch(() => null),
+        platformService.listApplications({ pageSize: 200 }).catch(() => ({
+          items: [] as BusinessApplicationDto[],
+        })),
+        tenantsService.getAll().catch(() => [] as TenantResponse[]),
+        identityService.getUsers().catch(() => [] as AuthUserDto[]),
+        identityService.getRoles().catch(() => [] as RoleDto[]),
+        notificationsService.list({ pageSize: 50 }).catch(() => ({
+          items: [] as InAppNotificationDto[],
+        })),
+        notificationsService.getUnreadCount().catch(() => 0),
+        auditService.list({ pageSize: 100 }).catch(() => ({
+          items: [] as AuditTrailEntryDto[],
+        })),
+        auditService.getRecent(10).catch(() => [] as RecentActionDto[]),
+        filesService.list({ pageSize: 100 }).catch(() => ({ items: [] as StoredFileDto[] })),
+        platformService.getSettings().catch(() => null),
+        reportsService.getSummary(reportPeriod).catch(() => null),
+        reportsService.getCatalog().catch(() => [] as ReportDefinitionDto[]),
+        reportsService.getExecutions({ pageSize: 30 }).catch(() => ({
+          items: [] as ReportExecutionLogDto[],
+        })),
+      ]);
 
-  const superAdminActivities = useMemo(
+      setDashboardStats(dashRes);
+      setApplications(appsRes.items);
+      setTenants(tenantsRes);
+      setAccounts(usersRes);
+      setRoles(rolesRes);
+      setNotifications(notifRes.items);
+      setUnreadCount(unreadRes);
+      setAuditEntries(auditListRes.items);
+      setRecentActions(recentRes);
+      setStoredFiles(filesRes.items);
+      setPlatformSettings(settingsRes);
+      setReportSummary(repSummaryRes);
+      setReportCatalog(repCatalogRes);
+      setReportExecutions(repExecRes.items);
+
+      if (settingsRes) {
+        setConfigDraft({
+          platformName: settingsRes.platformName,
+          supportEmail: settingsRes.supportEmail,
+          supportPhone: settingsRes.supportPhone,
+          defaultExpiryAlertDays: settingsRes.defaultExpiryAlertDays,
+          defaultLowStockThresholdPharmacy: settingsRes.defaultLowStockThresholdPharmacy,
+          defaultLowStockThresholdPharmaceutical:
+            settingsRes.defaultLowStockThresholdPharmaceutical,
+          enforceFirstLoginPasswordChange: settingsRes.enforceFirstLoginPasswordChange,
+          allowPublicApplications: settingsRes.allowPublicApplications,
+        });
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : 'Unable to load platform administration workspace.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [reportPeriod]);
+
+  useEffect(() => {
+    void loadPlatformData();
+  }, [loadPlatformData]);
+
+  const shellNotifications: NotificationRecord[] = useMemo(
     () =>
-      state.auditLogs.filter(
-        (l) =>
-          l.scope === 'super_admin' ||
-          (!l.scope &&
-            ['Super Admin', 'Platform Service', 'Public Applicant'].includes(l.actorRole))
-      ),
-    [state.auditLogs]
+      notifications.map((n) => ({
+        id: n.id,
+        scope: 'super_admin',
+        title: n.title,
+        message: n.message,
+        type:
+          n.severity.toLowerCase() === 'error'
+            ? 'error'
+            : n.severity.toLowerCase() === 'warning'
+            ? 'warning'
+            : n.severity.toLowerCase() === 'success'
+            ? 'success'
+            : 'info',
+        date: n.createdAtUtc.slice(0, 10),
+        read: n.isRead,
+      })),
+    [notifications]
   );
 
-  // KPI computations
+  const activityRecords: AuditLogRecord[] = useMemo(
+    () =>
+      recentActions.map((a) => ({
+        id: a.id,
+        actor: a.actorEmail,
+        actorRole: 'Platform Governance',
+        action: a.action,
+        resource: a.resource,
+        resourceId: '',
+        timestamp: a.timestampUtc,
+        description: a.description,
+        scope: 'super_admin',
+        module: a.module,
+      })),
+    [recentActions]
+  );
+
   const kpis = useMemo(() => {
-    const totalTenants = state.tenants.length;
-    const totalPharmacies = state.tenants.filter((t) => t.businessType === 'Pharmacy').length;
-    const totalPharmaceuticals = state.tenants.filter(
-      (t) => t.businessType === 'Pharmaceutical'
+    const totalPharmacies = tenants.filter(
+      (t) => normalizeTenantType(t.businessType) === 'Pharmacy'
     ).length;
-    const pendingApps = state.applications.filter(
-      (a) => a.status === 'Submitted' || a.status === 'Under Review'
+    const totalPharmaceuticals = tenants.filter(
+      (t) => normalizeTenantType(t.businessType) === 'Pharmaceutical'
     ).length;
-    const approvedApps = state.applications.filter((a) => a.status === 'Approved').length;
-    const rejectedApps = state.applications.filter((a) => a.status === 'Rejected').length;
-    const activeAccounts = state.accounts.filter((a) => a.status !== 'Locked').length;
-    const suspendedTenants = state.tenants.filter((t) => t.status === 'Suspended').length;
-    const lockedAccounts = state.accounts.filter((a) => a.status === 'Locked').length;
+    const totalTenants = tenants.length;
+    const pendingApps =
+      dashboardStats?.pendingApplications ??
+      applications.filter(
+        (a) => a.status === 'Submitted' || a.status === 'UnderReview' || a.status === 'Under Review'
+      ).length;
+    const approvedApps =
+      dashboardStats?.approvedApplications ??
+      applications.filter((a) => a.status === 'Approved').length;
+    const rejectedApps =
+      dashboardStats?.rejectedApplications ??
+      applications.filter((a) => a.status === 'Rejected').length;
+    const activeAccounts = accounts.filter((a) => a.isActive).length;
+    const suspendedTenants =
+      dashboardStats?.suspendedTenants ??
+      tenants.filter((t) => normalizeTenantStatus(t.status) === 'Suspended').length;
+    const inactiveAccounts = accounts.filter((a) => !a.isActive).length;
+
     return {
       totalTenants,
       totalPharmacies,
@@ -285,49 +440,318 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       approvedApps,
       rejectedApps,
       activeAccounts,
-      suspendedAccounts: suspendedTenants + lockedAccounts,
+      suspendedAccounts: suspendedTenants + inactiveAccounts,
     };
-  }, [state.tenants, state.applications, state.accounts]);
+  }, [tenants, dashboardStats, applications, accounts]);
 
   const filteredApplications = useMemo(() => {
-    return state.applications.filter((a) => {
-      const matchStatus = appStatusFilter === 'All' || a.status === appStatusFilter;
-      const matchType = appTypeFilter === 'All' || a.businessType === appTypeFilter;
+    return applications.filter((a) => {
+      const normalizedType = normalizeTenantType(a.businessType);
+      const matchStatus =
+        appStatusFilter === 'All' ||
+        a.status.toLowerCase().replace(/\s+/g, '') ===
+          appStatusFilter.toLowerCase().replace(/\s+/g, '');
+      const matchType = appTypeFilter === 'All' || normalizedType === appTypeFilter;
       return matchStatus && matchType;
     });
-  }, [state.applications, appStatusFilter, appTypeFilter]);
+  }, [applications, appStatusFilter, appTypeFilter]);
 
   const tenantList = useMemo(() => {
     if (activePage === 'tenants_pharmacies') {
-      return state.tenants.filter((t) => t.businessType === 'Pharmacy');
+      return tenants.filter((t) => normalizeTenantType(t.businessType) === 'Pharmacy');
     }
     if (activePage === 'tenants_pharmaceutical') {
-      return state.tenants.filter((t) => t.businessType === 'Pharmaceutical');
+      return tenants.filter((t) => normalizeTenantType(t.businessType) === 'Pharmaceutical');
     }
-    return state.tenants;
-  }, [state.tenants, activePage]);
+    return tenants;
+  }, [tenants, activePage]);
 
-  const tenantGrowthData = [
-    { label: 'Jun', value: 1, secondaryValue: 0 },
-    { label: 'Jul', value: 2, secondaryValue: 1 },
-    { label: 'Aug', value: 3, secondaryValue: 1 },
-    { label: 'Sep', value: 4, secondaryValue: 1 },
-    { label: 'Oct', value: 4, secondaryValue: 2 },
-    {
-      label: 'Nov',
-      value: state.tenants.filter((t) => t.businessType === 'Pharmacy').length,
-      secondaryValue: state.tenants.filter((t) => t.businessType === 'Pharmaceutical').length,
-    },
-  ];
+  const tenantMap = useMemo(() => {
+    const map: Record<string, TenantResponse> = {};
+    for (const t of tenants) {
+      map[t.id] = t;
+    }
+    return map;
+  }, [tenants]);
+
+  const handleMarkNotificationRead = async (id: string) => {
+    try {
+      await notificationsService.markAsRead(id);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+      setUnreadCount((c) => Math.max(0, c - 1));
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await notificationsService.markAllAsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to mark notifications.', 'error');
+    }
+  };
+
+  const handleVerifyApp = async (app: BusinessApplicationDto) => {
+    setProcessingAppId(app.id);
+    try {
+      const updated = await platformService.markUnderReview(app.id);
+      setApplications((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      setSelectedApp(updated);
+      showToast(`Application ${updated.referenceNumber} marked Under Review.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to mark under review.', 'error');
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  const handleApproveApp = async (app: BusinessApplicationDto) => {
+    setProcessingAppId(app.id);
+    try {
+      const result = await platformService.approveApplication(app.id);
+      setSelectedApp(null);
+      setProvisionSummary(result);
+      showToast(
+        `Approved ${app.businessName}. Provisioned tenant ${result.tenantCode} and initial admin account.`
+      );
+      await loadPlatformData();
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Unable to approve & provision application.',
+        'error'
+      );
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  const handleRejectApp = async () => {
+    if (!rejectModalApp || !rejectReason.trim()) return;
+    setProcessingAppId(rejectModalApp.id);
+    try {
+      await platformService.rejectApplication(rejectModalApp.id, rejectReason.trim());
+      showToast(`Application ${rejectModalApp.referenceNumber} rejected.`);
+      setRejectModalApp(null);
+      setRejectReason('');
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to reject application.', 'error');
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  const handleToggleTenantStatus = async (tenant: TenantResponse) => {
+    const current = normalizeTenantStatus(tenant.status);
+    const nextStatus = current === 'Active' ? 'Suspended' : 'Active';
+    try {
+      await tenantsService.updateStatus(tenant.id, {
+        status: toTenantStatusCode(nextStatus),
+      });
+      showToast(`${tenant.businessName} status updated to ${nextStatus}.`);
+      await loadPlatformData();
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Unable to update tenant status.',
+        'error'
+      );
+    }
+  };
+
+  const handleCreateTenant = async () => {
+    if (!newTenantForm.businessName.trim() || !newTenantForm.ownerName.trim()) return;
+    setSavingTenant(true);
+    try {
+      const created = await tenantsService.create({
+        businessName: newTenantForm.businessName.trim(),
+        businessType: toTenantTypeCode(newTenantForm.businessType),
+        ownerName: newTenantForm.ownerName.trim(),
+        contactEmail: newTenantForm.contactEmail.trim(),
+        contactPhone: newTenantForm.contactPhone.trim(),
+        city: newTenantForm.city.trim(),
+        address: newTenantForm.address.trim(),
+        registrationNumber: newTenantForm.registrationNumber.trim(),
+        licenseNumber: newTenantForm.licenseNumber.trim(),
+      });
+      setCreateTenantOpen(false);
+      showToast(`Created tenant ${created.businessName} (${created.code}).`);
+      setNewTenantForm({
+        businessName: '',
+        businessType: 'Pharmacy',
+        ownerName: '',
+        contactEmail: '',
+        contactPhone: '',
+        city: '',
+        address: '',
+        registrationNumber: '',
+        licenseNumber: '',
+      });
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to create tenant.', 'error');
+    } finally {
+      setSavingTenant(false);
+    }
+  };
+
+  const handleSaveTenantEdit = async () => {
+    if (!editingTenant) return;
+    setSavingTenant(true);
+    try {
+      await tenantsService.update(editingTenant.id, editTenantForm);
+      showToast(`Updated tenant ${editTenantForm.businessName}.`);
+      setEditingTenant(null);
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to update tenant.', 'error');
+    } finally {
+      setSavingTenant(false);
+    }
+  };
+
+  const handleCreateAccount = async () => {
+    if (!newAccountForm.fullName.trim() || !newAccountForm.email.includes('@')) return;
+    const isSuper = newAccountForm.roleName === 'SuperAdmin';
+    const selectedTenantObj = tenants.find((t) => t.id === newAccountForm.tenantId) || null;
+    if (!isSuper && !selectedTenantObj) {
+      showToast('Select a tenant organization for tenant admin accounts.', 'error');
+      return;
+    }
+
+    const tempPassword =
+      newAccountForm.temporaryPassword.trim() || generateCsprngTempPassword(16);
+    const resolvedTenantType = isSuper
+      ? toTenantTypeCode('Platform')
+      : toTenantTypeCode(
+          normalizeTenantType(selectedTenantObj!.businessType) === 'Pharmaceutical'
+            ? 'Pharmaceutical'
+            : 'Pharmacy'
+        );
+
+    setSavingAccount(true);
+    try {
+      await identityService.createUser({
+        email: newAccountForm.email.trim(),
+        fullName: newAccountForm.fullName.trim(),
+        password: tempPassword,
+        tenantId: isSuper ? null : selectedTenantObj!.id,
+        tenantType: resolvedTenantType,
+        roles: [newAccountForm.roleName],
+        mustChangePassword: newAccountForm.mustChangePassword,
+      });
+      setCreateAccountOpen(false);
+      setOneTimeAccountCredential({
+        email: newAccountForm.email.trim(),
+        temporaryPassword: tempPassword,
+        actionLabel: 'Account Provisioned',
+      });
+      setNewAccountForm({
+        tenantId: tenants[0]?.id || '',
+        fullName: '',
+        email: '',
+        roleName: 'PharmacyAdmin',
+        temporaryPassword: '',
+        mustChangePassword: true,
+      });
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to create account.', 'error');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!resetTargetAccount) return;
+    const tempPass = resetTempPassword.trim() || generateCsprngTempPassword(16);
+    setSavingAccount(true);
+    try {
+      await identityService.resetPassword({
+        userId: resetTargetAccount.id,
+        newTemporaryPassword: tempPass,
+        forceChangeOnNextLogin: true,
+      });
+      setOneTimeAccountCredential({
+        email: resetTargetAccount.email,
+        temporaryPassword: tempPass,
+        actionLabel: 'Temporary Password Reset',
+      });
+      setResetTargetAccount(null);
+      setResetTempPassword('');
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Unable to reset password.', 'error');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      const updated = await platformService.updateSettings(configDraft);
+      setPlatformSettings(updated);
+      showToast('Platform configuration saved and logged to audit trail.');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Unable to save platform settings.',
+        'error'
+      );
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingFile(true);
+    try {
+      await filesService.upload(file, 'compliance');
+      showToast(`Uploaded ${file.name}.`);
+      await loadPlatformData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'File upload failed.', 'error');
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
+  const exportCsvReport = () => {
+    const rows = [
+      ['Metric', 'Value'],
+      ['Total Applications', String(applications.length)],
+      ['Pending Applications', String(kpis.pendingApps)],
+      ['Approved Applications', String(kpis.approvedApps)],
+      ['Rejected Applications', String(kpis.rejectedApps)],
+      ['Total Tenants', String(kpis.totalTenants)],
+      ['Pharmacy Tenants', String(kpis.totalPharmacies)],
+      ['Pharmaceutical Tenants', String(kpis.totalPharmaceuticals)],
+      ['Active Accounts', String(kpis.activeAccounts)],
+    ];
+    const csv = rows.map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `eClinic_platform_report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported platform report CSV.');
+  };
 
   // Table columns
-  const appColumns: ColumnDef<ApplicationRecord>[] = [
+  const appColumns: ColumnDef<BusinessApplicationDto>[] = [
     {
       key: 'ref',
       header: 'Ref #',
       render: (r) => (
         <span className="font-mono text-xs font-semibold text-[#1E396A] dark:text-sky-300">
-          {r.refNumber}
+          {r.referenceNumber}
         </span>
       ),
     },
@@ -337,7 +761,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       render: (r) => (
         <div>
           <p className="font-semibold text-slate-900 dark:text-white">{r.businessName}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{r.ownerName} · {r.city}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {r.ownerName} · {r.city}
+          </p>
         </div>
       ),
     },
@@ -346,7 +772,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Type',
       render: (r) => (
         <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-          {r.businessType}
+          {normalizeTenantType(r.businessType)}
         </span>
       ),
     },
@@ -355,7 +781,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Submitted',
       render: (r) => (
         <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
-          {r.submittedAt}
+          {r.createdAtUtc.slice(0, 10)}
         </span>
       ),
     },
@@ -368,89 +794,48 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-          <button
-            type="button"
-            title="View Application"
-            onClick={() => setSelectedApp(r)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            View
-          </button>
-          <button
-            type="button"
-            title="Edit Application"
-            onClick={() => {
-              setEditingApp(r);
-              setEditAppForm({
-                businessName: r.businessName,
-                businessType: r.businessType,
-                ownerName: r.ownerName,
-                email: r.email,
-                phone: r.phone,
-                city: r.city,
-                address: r.address,
-                registrationNumber: r.registrationNumber,
-                licenseNumber: r.licenseNumber,
-                facilityDetail: r.facilityDetail,
-                notes: r.notes,
-              });
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit
-          </button>
-          {(r.status === 'Submitted' || r.status === 'Under Review') && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  const res = approveApplication(r.id);
-                  if (res) {
-                    setProvisionSummary({
-                      tenant: res.tenant,
-                      account: res.account,
-                      source: 'Application Approval',
-                    });
-                    showToast(
-                      `Approved ${r.businessName}. Tenant ${res.tenant.code} & initial admin account provisioned.`
-                    );
-                  }
-                }}
-                className="px-2 py-1 rounded-md bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-medium"
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRejectModalApp(r);
-                  setRejectReason('');
-                }}
-                className="px-2 py-1 rounded-md bg-white dark:bg-[#0D1628] border border-red-200 dark:border-red-900/60 text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 text-xs font-medium"
-              >
-                Reject
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            title="Archive / Delete Application"
-            onClick={() => setDeleteTargetApp(r)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </button>
-        </div>
-      ),
+      render: (r) => {
+        const isPending = r.status === 'Submitted' || r.status === 'UnderReview' || r.status === 'Under Review';
+        return (
+          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSelectedApp(r)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              View
+            </button>
+            {isPending && (
+              <>
+                <button
+                  type="button"
+                  disabled={processingAppId === r.id}
+                  onClick={() => handleApproveApp(r)}
+                  className="px-2 py-1 rounded-md bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  disabled={processingAppId === r.id}
+                  onClick={() => {
+                    setRejectModalApp(r);
+                    setRejectReason('');
+                  }}
+                  className="px-2 py-1 rounded-md bg-white dark:bg-[#0D1628] border border-red-200 dark:border-red-900/60 text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 text-xs font-medium"
+                >
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
-  const tenantColumns: ColumnDef<TenantRecord>[] = [
+  const tenantColumns: ColumnDef<TenantResponse>[] = [
     {
       key: 'code',
       header: 'Tenant Code',
@@ -466,7 +851,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       render: (t) => (
         <div>
           <p className="font-semibold text-slate-900 dark:text-white">{t.businessName}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{t.ownerName} · {t.city}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.ownerName} · {t.city}
+          </p>
         </div>
       ),
     },
@@ -475,98 +862,75 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Type',
       render: (t) => (
         <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-          {t.businessType}
+          {normalizeTenantType(t.businessType)}
         </span>
       ),
     },
     {
-      key: 'plan',
-      header: 'Subscription Plan',
-      render: (t) => <span className="text-xs text-slate-600 dark:text-slate-300">{t.plan}</span>,
-    },
-    {
-      key: 'tx',
-      header: 'Monthly Tx',
-      align: 'right',
+      key: 'contact',
+      header: 'Contact',
       render: (t) => (
-        <span className="text-xs font-medium tabular-nums dark:text-slate-200">
-          {t.monthlyTransactions}
-        </span>
+        <span className="text-xs text-slate-600 dark:text-slate-300">{t.contactEmail}</span>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      render: (t) => <StatusLabel label={t.status} />,
+      render: (t) => <StatusLabel label={formatTenantStatusLabel(t.status)} />,
     },
     {
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      render: (t) => (
-        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-          <button
-            type="button"
-            title="View Tenant"
-            onClick={() => setSelectedTenant(t)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            View
-          </button>
-          <button
-            type="button"
-            title="Edit Tenant"
-            onClick={() => {
-              setEditingTenant(t);
-              setEditTenantForm({
-                businessName: t.businessName,
-                businessType: t.businessType,
-                ownerName: t.ownerName,
-                email: t.email,
-                phone: t.phone,
-                city: t.city,
-                address: t.address,
-                plan: t.plan,
-                status: t.status,
-              });
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              toggleTenantStatus(t.id);
-              showToast(
-                `${t.businessName} status updated to ${t.status === 'Active' ? 'Suspended' : 'Active'}.`
-              );
-            }}
-            className={`px-2 py-1 rounded-md text-xs font-medium border bg-white dark:bg-[#0D1628] ${
-              t.status === 'Active'
-                ? 'border-amber-200 dark:border-amber-900/60 text-[#D97706] dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
-                : 'border-emerald-200 dark:border-emerald-900/60 text-[#16A34A] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
-            }`}
-          >
-            {t.status === 'Active' ? 'Suspend' : 'Activate'}
-          </button>
-          <button
-            type="button"
-            title="Archive / Delete Tenant"
-            onClick={() => setDeleteTargetTenant(t)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </button>
-        </div>
-      ),
+      render: (t) => {
+        const status = normalizeTenantStatus(t.status);
+        return (
+          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSelectedTenant(t)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              View
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTenant(t);
+                setEditTenantForm({
+                  businessName: t.businessName,
+                  ownerName: t.ownerName,
+                  contactPhone: t.contactPhone,
+                  city: t.city,
+                  address: t.address,
+                  expiryAlertDays: t.expiryAlertDays,
+                  lowStockThresholdDefault: t.lowStockThresholdDefault,
+                });
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleTenantStatus(t)}
+              className={`px-2 py-1 rounded-md text-xs font-medium border bg-white dark:bg-[#0D1628] ${
+                status === 'Active'
+                  ? 'border-amber-200 dark:border-amber-900/60 text-[#D97706] dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                  : 'border-emerald-200 dark:border-emerald-900/60 text-[#16A34A] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+              }`}
+            >
+              {status === 'Active' ? 'Suspend' : 'Activate'}
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
-  const accountColumns: ColumnDef<AccountRecord>[] = [
+  const accountColumns: ColumnDef<AuthUserDto>[] = [
     {
       key: 'user',
       header: 'Administrator',
@@ -579,30 +943,29 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     },
     {
       key: 'tenant',
-      header: 'Organization',
+      header: 'Organization / Scope',
       render: (a) => (
         <span className="text-xs text-slate-700 dark:text-slate-200 font-medium">
-          {a.tenantName}
+          {a.tenantId ? tenantMap[a.tenantId]?.businessName || a.tenantId : 'Platform Governance'}
         </span>
       ),
     },
     {
       key: 'role',
-      header: 'Role',
-      render: (a) => <span className="text-xs text-slate-600 dark:text-slate-300">{a.role}</span>,
+      header: 'Role(s)',
+      render: (a) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">
+          {a.roles.join(', ') || normalizeTenantType(a.tenantType)}
+        </span>
+      ),
     },
     {
       key: 'status',
-      header: 'Account Status',
-      render: (a) => <StatusLabel label={a.status} />,
-    },
-    {
-      key: 'policy',
-      header: 'Password Policy',
+      header: 'Status',
       render: (a) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {a.requirePasswordChange ? 'Change required on next login' : 'Compliant'}
-        </span>
+        <StatusLabel
+          label={!a.isActive ? 'Locked' : a.mustChangePassword ? 'Pending Password Change' : 'Active'}
+        />
       ),
     },
     {
@@ -610,7 +973,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Last Login',
       render: (a) => (
         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
-          {a.lastLoginAt}
+          {a.lastLoginAtUtc ? a.lastLoginAtUtc.slice(0, 10) : 'Never'}
         </span>
       ),
     },
@@ -622,74 +985,55 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
           <button
             type="button"
-            title="View Account"
             onClick={() => setViewingAccount(a)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300"
           >
             <Eye className="h-3.5 w-3.5" />
             View
           </button>
           <button
             type="button"
-            title="Edit Account"
             onClick={() => {
               setEditingAccount(a);
-              setEditAccountForm({
-                tenantId: a.tenantId,
-                fullName: a.fullName,
-                email: a.email,
-                role: a.role,
-                status: a.status,
-                requirePasswordChange: a.requirePasswordChange,
-              });
+              setEditAccountForm({ fullName: a.fullName, isActive: a.isActive });
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400"
           >
             <Edit3 className="h-3.5 w-3.5" />
             Edit
           </button>
           <button
             type="button"
-            title="Reset Password"
             onClick={() => {
-              resetAccountPassword(a.id);
-              showToast(`Password reset triggered for ${a.email}. First-login change enforced.`);
+              setResetTargetAccount(a);
+              setResetTempPassword(generateCsprngTempPassword(16));
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-slate-700 dark:text-slate-300"
           >
             <KeyRound className="h-3.5 w-3.5" />
             Reset
-          </button>
-          <button
-            type="button"
-            title="Delete Account"
-            onClick={() => setDeleteTargetAccount(a)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
           </button>
         </div>
       ),
     },
   ];
 
-  const auditColumns: ColumnDef<AuditLogRecord>[] = [
+  const auditColumns: ColumnDef<AuditTrailEntryDto>[] = [
     {
       key: 'ts',
-      header: 'Date & Time',
+      header: 'Timestamp',
       render: (l) => (
         <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-          {l.timestamp}
+          {l.timestampUtc.replace('T', ' ').slice(0, 19)}
         </span>
       ),
     },
     {
       key: 'actor',
-      header: 'Administrator / User',
+      header: 'Actor',
       render: (l) => (
         <div>
-          <p className="text-xs font-semibold text-slate-800 dark:text-white">{l.actor}</p>
+          <p className="text-xs font-semibold text-slate-800 dark:text-white">{l.actorEmail}</p>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">{l.actorRole}</p>
         </div>
       ),
@@ -714,7 +1058,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     },
     {
       key: 'desc',
-      header: 'Activity Description',
+      header: 'Description',
       render: (l) => <span className="text-xs text-slate-600 dark:text-slate-300">{l.description}</span>,
     },
     {
@@ -726,15 +1070,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => setViewingAudit(l)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300"
           >
             <Eye className="h-3.5 w-3.5" />
             View
           </button>
-          <span
-            title="Audit trail records are immutable for compliance"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400"
-          >
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
             <Lock className="h-3 w-3" />
             Immutable
           </span>
@@ -743,14 +1084,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     },
   ];
 
-  const fileColumns: ColumnDef<PlatformFileRecord>[] = [
+  const fileColumns: ColumnDef<StoredFileDto>[] = [
     {
       key: 'name',
       header: 'Document Name',
       render: (f) => (
         <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E396A] dark:text-sky-300">
           <FileText className="h-4 w-4 text-[#396BA4] dark:text-sky-400" />
-          {f.fileName}
+          {f.originalFileName}
         </span>
       ),
     },
@@ -760,11 +1101,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       render: (f) => <span className="text-xs text-slate-600 dark:text-slate-300">{f.category}</span>,
     },
     {
-      key: 'tenant',
-      header: 'Tenant / Applicant',
+      key: 'uploader',
+      header: 'Uploaded By',
       render: (f) => (
         <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-          {f.tenantName}
+          {f.uploadedByEmail}
         </span>
       ),
     },
@@ -773,7 +1114,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Size',
       align: 'right',
       render: (f) => (
-        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{f.size}</span>
+        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+          {formatBytes(f.sizeBytes)}
+        </span>
       ),
     },
     {
@@ -781,7 +1124,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       header: 'Uploaded',
       render: (f) => (
         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
-          {f.uploadedAt}
+          {f.createdAtUtc.slice(0, 10)}
         </span>
       ),
     },
@@ -793,32 +1136,16 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         <div className="inline-flex items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={() => setViewingFile(f)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            onClick={() => filesService.download(f.id, f.originalFileName)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300"
           >
-            <Eye className="h-3.5 w-3.5" />
-            View
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingFile(f);
-              setEditFileForm({
-                fileName: f.fileName,
-                category: f.category,
-                tenantName: f.tenantName,
-                size: f.size,
-              });
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit
+            <Download className="h-3.5 w-3.5" />
+            Download
           </button>
           <button
             type="button"
             onClick={() => setDeleteTargetFile(f)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#DC2626] dark:text-red-400"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Delete
@@ -828,23 +1155,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     },
   ];
 
-  const exportCsvReport = (title: string) => {
-    const csv = `Report,${title}\nGenerated,2026-11-26\nTotal Tenants,${kpis.totalTenants}\nTotal Pharmacies,${kpis.totalPharmacies}\nTotal Pharmaceutical,${kpis.totalPharmaceuticals}\nPending Applications,${kpis.pendingApps}\n`;
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `eClinic_${title.toLowerCase().replace(/\s+/g, '_')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exported ${title} CSV report.`);
-  };
+  const adminName = user?.fullName || user?.email || 'Super Admin';
+  const firstName = adminName.split(/\s+/)[0] || 'Admin';
 
   return (
     <DashboardShell
-      roleLabel="MI'AH ICT Platform Super Admin"
-      userName="Amina Farah Hassan"
-      userEmail="superadmin@miahict.so"
+      roleLabel={`${platformSettings?.platformName || "MI'AH ICT Solutions"} · Super Admin`}
+      userName={adminName}
+      userEmail={user?.email || ''}
       pageTitle={PAGE_TITLES[activePage]}
       breadcrumb="Platform Administration"
       navItems={NAV_ITEMS}
@@ -859,7 +1177,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         {
           label: 'Create Admin Account',
           icon: <Plus className="h-3.5 w-3.5" />,
-          onClick: () => setCreateAccountOpen(true),
+          onClick: () => {
+            setNewAccountForm({
+              tenantId: tenants[0]?.id || '',
+              fullName: '',
+              email: '',
+              roleName: 'PharmacyAdmin',
+              temporaryPassword: generateCsprngTempPassword(16),
+              mustChangePassword: true,
+            });
+            setCreateAccountOpen(true);
+          },
         },
         {
           label: 'Manage All Tenants',
@@ -877,17 +1205,28 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           onClick: () => setActivePage('system_config'),
         },
       ]}
-      onQuickPlusClick={() => setCreateAccountOpen(true)}
-      notifications={superNotifications}
-      onMarkNotificationRead={markNotificationRead}
-      onMarkAllNotificationsRead={() => markAllNotificationsRead('super_admin')}
+      onQuickPlusClick={() => {
+        setNewAccountForm({
+          tenantId: tenants[0]?.id || '',
+          fullName: '',
+          email: '',
+          roleName: 'PharmacyAdmin',
+          temporaryPassword: generateCsprngTempPassword(16),
+          mustChangePassword: true,
+        });
+        setCreateAccountOpen(true);
+      }}
+      notifications={shellNotifications}
+      unreadCountOverride={unreadCount}
+      onMarkNotificationRead={handleMarkNotificationRead}
+      onMarkAllNotificationsRead={handleMarkAllRead}
       globalSearchValue={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
       onGlobalSearchSubmit={() => setActivePage('search')}
-      onSwitchExperience={onSwitchExperience}
-      onRestoreDemoData={() => {
-        restoreSampleData();
-        showToast('Original sample data restored.');
+      onSwitchExperience={onNavigateRole}
+      onSignOut={async () => {
+        await logout();
+        onNavigateRole('login');
       }}
     >
       {toast && (
@@ -920,733 +1259,789 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         </div>
       )}
 
-      {activePage === 'dashboard' && (
-        <div className="space-y-5">
-          {/* Greeting & Date/Filter Header */}
-          <GreetingHeader
-            title="Welcome back, Amina!"
-            subtitle="Here's what's happening across the eClinic ERP platform today."
-            dateRange={dateRange}
-            onDateRangeChange={setDateRange}
-            filterLabel="Review Queue"
-            onFilterClick={() => setActivePage('applications')}
-          />
-
-          {/* Top 4-Card KPI Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <KpiCard
-              label="Total Tenants"
-              value={kpis.totalTenants}
-              trendText="↑ 18.2% vs last month"
-              trendPositive
-              tone="navy"
-              icon={<Building2 className="h-5 w-5" />}
-              onClick={() => setActivePage('tenants_all')}
-            />
-            <KpiCard
-              label="Total Pharmacies"
-              value={kpis.totalPharmacies}
-              trendText="Operational retail & lab nodes"
-              trendPositive
-              tone="blue"
-              icon={<ShieldCheck className="h-5 w-5" />}
-              onClick={() => setActivePage('tenants_pharmacies')}
-            />
-            <KpiCard
-              label="Total Pharmaceutical"
-              value={kpis.totalPharmaceuticals}
-              trendText="Pharmaceutical supply hubs online"
-              trendPositive
-              tone="orange"
-              icon={<Users className="h-5 w-5" />}
-              onClick={() => setActivePage('tenants_pharmaceutical')}
-            />
-            <KpiCard
-              label="Pending Applications"
-              value={kpis.pendingApps}
-              subtext={`${kpis.approvedApps} approved · ${kpis.rejectedApps} rejected`}
-              tone="warning"
-              icon={<ClipboardList className="h-5 w-5" />}
-              ringPercent={Math.round(
-                (kpis.approvedApps / Math.max(1, state.applications.length)) * 100
-              )}
-              onClick={() => setActivePage('applications')}
-            />
-          </div>
-
-          {/* Required KPI Summary Strip: Approved, Rejected, Active & Suspended Accounts */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard
-              label="Approved Applications"
-              value={kpis.approvedApps}
-              subtext="Provisioned tenant workspaces"
-              tone="success"
-              icon={<CheckCircle2 className="h-4 w-4" />}
-              onClick={() => setActivePage('applications')}
-            />
-            <KpiCard
-              label="Rejected Applications"
-              value={kpis.rejectedApps}
-              subtext="Incomplete license verification"
-              tone="error"
-              icon={<XCircle className="h-4 w-4" />}
-              onClick={() => setActivePage('applications')}
-            />
-            <KpiCard
-              label="Active Accounts"
-              value={kpis.activeAccounts}
-              subtext="Verified tenant & admin logins"
-              tone="blue"
-              icon={<Users className="h-4 w-4" />}
-              onClick={() => setActivePage('accounts')}
-            />
-            <KpiCard
-              label="Suspended Accounts"
-              value={kpis.suspendedAccounts}
-              subtext="Suspended tenants or locked logins"
-              tone="warning"
-              icon={<Sliders className="h-4 w-4" />}
-              onClick={() => setActivePage('tenants_all')}
-            />
-          </div>
-
-          {/* 3-Column Analytical Row */}
-          <div className="grid lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-4 bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <h2 className="text-sm font-bold text-[#1E396A] dark:text-white">Tenants Overview</h2>
-                <button
-                  type="button"
-                  onClick={() => setActivePage('tenants_all')}
-                  className="text-xs font-semibold text-[#396BA4] dark:text-sky-400 hover:underline"
-                >
-                  View All
-                </button>
-              </div>
-              <DonutOverviewChart
-                centerValue={kpis.totalTenants}
-                centerLabel="Total Tenants"
-                items={[
-                  {
-                    label: 'Pharmacies',
-                    value: state.tenants.filter((t) => t.businessType === 'Pharmacy').length,
-                    color: '#F05D21',
-                  },
-                  {
-                    label: 'Pharmaceutical',
-                    value: state.tenants.filter((t) => t.businessType === 'Pharmaceutical').length,
-                    color: '#1E396A',
-                  },
-                  {
-                    label: 'Pending Apps',
-                    value: kpis.pendingApps,
-                    color: '#396BA4',
-                  },
-                ]}
+      {loading ? (
+        <LoadingPanel label="Loading platform governance workspace..." />
+      ) : error ? (
+        <ErrorRetryPanel message={error} onRetry={loadPlatformData} />
+      ) : (
+        <>
+          {activePage === 'dashboard' && (
+            <div className="space-y-5">
+              <GreetingHeader
+                title={`Welcome back, ${firstName}!`}
+                subtitle="Live governance, onboarding approvals, tenant administration, and platform security."
+                dateRange={dateRange}
+                onDateRangeChange={setDateRange}
+                filterLabel="Review Queue"
+                onFilterClick={() => setActivePage('applications')}
               />
-              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-slate-400">Approval Rate</span>
-                <span className="font-bold text-[#16A34A] dark:text-emerald-400 tabular-nums">
-                  {Math.round((kpis.approvedApps / Math.max(1, state.applications.length)) * 100)}%
-                </span>
-              </div>
-            </div>
 
-            <div className="lg:col-span-4">
-              <LeaderboardCard
-                title="Top Active Tenants"
-                actionLabel="View All"
-                onAction={() => setActivePage('tenants_all')}
-                rows={[...state.tenants]
-                  .sort((a, b) => b.monthlyTransactions - a.monthlyTransactions)
-                  .slice(0, 5)
-                  .map((t, idx) => {
-                    const maxTx = Math.max(
-                      1,
-                      ...state.tenants.map((x) => x.monthlyTransactions)
-                    );
-                    return {
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <KpiCard
+                  label="Total Tenants"
+                  value={kpis.totalTenants}
+                  subtext="Provisioned organizations"
+                  tone="navy"
+                  icon={<Building2 className="h-5 w-5" />}
+                  onClick={() => setActivePage('tenants_all')}
+                />
+                <KpiCard
+                  label="Total Pharmacies"
+                  value={kpis.totalPharmacies}
+                  subtext="Operational retail & lab nodes"
+                  tone="blue"
+                  icon={<ShieldCheck className="h-5 w-5" />}
+                  onClick={() => setActivePage('tenants_pharmacies')}
+                />
+                <KpiCard
+                  label="Total Pharmaceutical"
+                  value={kpis.totalPharmaceuticals}
+                  subtext="Wholesale & supply hubs"
+                  tone="orange"
+                  icon={<Users className="h-5 w-5" />}
+                  onClick={() => setActivePage('tenants_pharmaceutical')}
+                />
+                <KpiCard
+                  label="Pending Applications"
+                  value={kpis.pendingApps}
+                  subtext={`${kpis.approvedApps} approved · ${kpis.rejectedApps} rejected`}
+                  tone="warning"
+                  icon={<ClipboardList className="h-5 w-5" />}
+                  ringPercent={Math.round(
+                    (kpis.approvedApps / Math.max(1, applications.length)) * 100
+                  )}
+                  onClick={() => setActivePage('applications')}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <KpiCard
+                  label="Approved Applications"
+                  value={kpis.approvedApps}
+                  subtext="Provisioned tenant workspaces"
+                  tone="success"
+                  icon={<CheckCircle2 className="h-4 w-4" />}
+                  onClick={() => setActivePage('applications')}
+                />
+                <KpiCard
+                  label="Rejected Applications"
+                  value={kpis.rejectedApps}
+                  subtext="Declined verifications"
+                  tone="error"
+                  icon={<XCircle className="h-4 w-4" />}
+                  onClick={() => setActivePage('applications')}
+                />
+                <KpiCard
+                  label="Active Accounts"
+                  value={kpis.activeAccounts}
+                  subtext="Verified user logins"
+                  tone="blue"
+                  icon={<Users className="h-4 w-4" />}
+                  onClick={() => setActivePage('accounts')}
+                />
+                <KpiCard
+                  label="Suspended / Locked"
+                  value={kpis.suspendedAccounts}
+                  subtext="Restricted tenants or logins"
+                  tone="warning"
+                  icon={<Sliders className="h-4 w-4" />}
+                  onClick={() => setActivePage('tenants_all')}
+                />
+              </div>
+
+              <div className="grid lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-4 bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <h2 className="text-sm font-bold text-[#1E396A] dark:text-white">
+                      Tenants Overview
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActivePage('tenants_all')}
+                      className="text-xs font-semibold text-[#396BA4] dark:text-sky-400 hover:underline"
+                    >
+                      View All
+                    </button>
+                  </div>
+                  <DonutOverviewChart
+                    centerValue={kpis.totalTenants}
+                    centerLabel="Total Tenants"
+                    items={[
+                      {
+                        label: 'Pharmacies',
+                        value: kpis.totalPharmacies,
+                        color: '#F05D21',
+                      },
+                      {
+                        label: 'Pharmaceutical',
+                        value: kpis.totalPharmaceuticals,
+                        color: '#1E396A',
+                      },
+                      {
+                        label: 'Pending Apps',
+                        value: kpis.pendingApps,
+                        color: '#396BA4',
+                      },
+                    ]}
+                  />
+                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">Approval Rate</span>
+                    <span className="font-bold text-[#16A34A] dark:text-emerald-400 tabular-nums">
+                      {Math.round(
+                        (kpis.approvedApps / Math.max(1, applications.length)) * 100
+                      )}
+                      %
+                    </span>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4">
+                  <LeaderboardCard
+                    title="Provisioned Tenants"
+                    actionLabel="View All"
+                    onAction={() => setActivePage('tenants_all')}
+                    rows={tenants.slice(0, 5).map((t, idx) => ({
                       id: t.id,
                       name: t.businessName,
-                      valueText: `${t.monthlyTransactions} tx`,
-                      percent: Math.round((t.monthlyTransactions / maxTx) * 100),
+                      valueText: t.code,
+                      percent: normalizeTenantStatus(t.status) === 'Active' ? 100 : 40,
                       color: idx === 0 ? '#F05D21' : '#396BA4',
-                    };
-                  })}
+                    }))}
+                  />
+                </div>
+
+                <div className="lg:col-span-4">
+                  <RemindersCard
+                    title="Applications & Alerts"
+                    actionLabel="View All"
+                    onAction={() => setActivePage('notifications')}
+                    items={[
+                      ...applications.slice(0, 2).map((app) => ({
+                        id: app.id,
+                        timeLabel: app.createdAtUtc.slice(5, 10),
+                        name: app.businessName,
+                        detail: `${normalizeTenantType(app.businessType)} · ${app.status}`,
+                        icon: <Eye className="h-3.5 w-3.5" />,
+                        accentBg: 'bg-orange-50 dark:bg-orange-950/60 text-[#F05D21]',
+                        onClick: () => setSelectedApp(app),
+                      })),
+                      ...notifications.slice(0, 2).map((n) => ({
+                        id: n.id,
+                        timeLabel: n.createdAtUtc.slice(5, 10),
+                        name: n.title,
+                        detail: n.message,
+                        icon: <Bell className="h-3.5 w-3.5" />,
+                        accentBg:
+                          'bg-[#F4F6F9] dark:bg-slate-800 text-[#1E396A] dark:text-sky-300',
+                        onClick: () => setActivePage('notifications'),
+                      })),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <RecentlyActionsCard
+                title="Recently Actions"
+                subtitle="Latest platform governance, onboarding, tenant, and account actions"
+                activities={activityRecords}
+                maxItems={6}
+                viewAllLabel="View All"
+                onViewAll={() => setActivePage('audit_logs')}
               />
             </div>
-
-            <div className="lg:col-span-4">
-              <RemindersCard
-                title="Applications & Alerts"
-                actionLabel="View All"
-                onAction={() => setActivePage('notifications')}
-                items={[
-                  ...state.applications.slice(0, 2).map((app) => ({
-                    id: app.id,
-                    timeLabel: app.submittedAt.slice(5),
-                    name: app.businessName,
-                    detail: `${app.businessType} · ${app.status}`,
-                    icon: <Eye className="h-3.5 w-3.5" />,
-                    accentBg: 'bg-orange-50 dark:bg-orange-950/60 text-[#F05D21]',
-                    onClick: () => setSelectedApp(app),
-                  })),
-                  ...superNotifications.slice(0, 2).map((n) => ({
-                    id: n.id,
-                    timeLabel: n.date.slice(5),
-                    name: n.title,
-                    detail: n.message,
-                    icon: <Bell className="h-3.5 w-3.5" />,
-                    accentBg: 'bg-[#F4F6F9] dark:bg-slate-800 text-[#1E396A] dark:text-sky-300',
-                    onClick: () => setActivePage('notifications'),
-                  })),
-                ]}
-              />
-            </div>
-          </div>
-
-          {/* Recently Actions (Super Admin Platform Governance) */}
-          <RecentlyActionsCard
-            title="Recently Actions"
-            subtitle="Latest platform governance, onboarding, tenant, and account actions"
-            activities={superAdminActivities}
-            maxItems={6}
-            viewAllLabel="View All"
-            onViewAll={() => setActivePage('audit_logs')}
-          />
-
-        </div>
-      )}
-
-      {activePage === 'applications' && (
-        <div className="space-y-4">
-          <DataTable
-            data={filteredApplications}
-            columns={appColumns}
-            keyExtractor={(a) => a.id}
-            searchPlaceholder="Search by ref #, business name, owner, city..."
-            searchFilter={(a, q) =>
-              a.refNumber.toLowerCase().includes(q) ||
-              a.businessName.toLowerCase().includes(q) ||
-              a.ownerName.toLowerCase().includes(q) ||
-              a.city.toLowerCase().includes(q)
-            }
-            toolbarExtra={
-              <>
-                <select
-                  value={appTypeFilter}
-                  onChange={(e) => setAppTypeFilter(e.target.value as 'All' | BusinessType)}
-                  className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
-                >
-                  <option value="All">All Business Types</option>
-                  <option value="Pharmacy">Pharmacy</option>
-                  <option value="Pharmaceutical">Pharmaceutical</option>
-                </select>
-                <select
-                  value={appStatusFilter}
-                  onChange={(e) =>
-                    setAppStatusFilter(e.target.value as 'All' | ApplicationStatus)
-                  }
-                  className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
-                >
-                  <option value="All">All Statuses</option>
-                  <option value="Submitted">Submitted</option>
-                  <option value="Under Review">Under Review</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Rejected">Rejected</option>
-                </select>
-              </>
-            }
-          />
-        </div>
-      )}
-
-      {(activePage === 'tenants_all' ||
-        activePage === 'tenants_pharmacies' ||
-        activePage === 'tenants_pharmaceutical') && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: 'tenants_all', label: 'All Tenants' },
-                  { id: 'tenants_pharmacies', label: 'Pharmacies' },
-                  { id: 'tenants_pharmaceutical', label: 'Pharmaceuticals' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActivePage(tab.id)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    activePage === tab.id
-                      ? 'bg-[#1E396A] text-white'
-                      : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#1E396A] dark:hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCreateTenantOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              <Plus className="h-4 w-4" />
-              Create Tenant &amp; Account
-            </button>
-          </div>
-
-          <DataTable
-            data={tenantList}
-            columns={tenantColumns}
-            keyExtractor={(t) => t.id}
-            searchPlaceholder="Search tenant code, name, city..."
-            searchFilter={(t, q) =>
-              t.code.toLowerCase().includes(q) ||
-              t.businessName.toLowerCase().includes(q) ||
-              t.city.toLowerCase().includes(q)
-            }
-          />
-        </div>
-      )}
-
-      {activePage === 'accounts' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Manage provisioned administrator accounts, password reset policies, and first-login requirements. Plaintext passwords are never stored or displayed.
-            </p>
-            <button
-              type="button"
-              onClick={() => setCreateAccountOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              <Plus className="h-4 w-4" />
-              Create Initial Account
-            </button>
-          </div>
-
-          <DataTable
-            data={state.accounts}
-            columns={accountColumns}
-            keyExtractor={(a) => a.id}
-            searchPlaceholder="Search administrator name, email, organization..."
-            searchFilter={(a, q) =>
-              a.fullName.toLowerCase().includes(q) ||
-              a.email.toLowerCase().includes(q) ||
-              a.tenantName.toLowerCase().includes(q)
-            }
-          />
-        </div>
-      )}
-
-      {activePage === 'reports' && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-lg p-1">
-              {(
-                [
-                  { id: 'tenants', label: 'Tenant Reports' },
-                  { id: 'applications', label: 'Application Reports' },
-                  { id: 'distribution', label: 'Business Distribution' },
-                  { id: 'growth', label: 'Tenant Growth' },
-                  { id: 'activity', label: 'Platform Activity' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setReportTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                    reportTab === tab.id
-                      ? 'bg-[#1E396A] text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-[#1E396A] dark:hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <select
-                value={reportDateRange}
-                onChange={(e) => setReportDateRange(e.target.value as '30d' | '90d' | 'ytd')}
-                className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
-              >
-                <option value="30d">Last 30 Days</option>
-                <option value="90d">Last 90 Days</option>
-                <option value="ytd">Year to Date (2026)</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => exportCsvReport(reportTab)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#396BA4] hover:bg-[#2d588a] text-white text-xs font-semibold"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
-            </div>
-          </div>
-
-          {reportTab === 'tenants' && (
-            <DataTable
-              data={state.tenants}
-              columns={tenantColumns}
-              keyExtractor={(t) => t.id}
-            />
           )}
-          {reportTab === 'applications' && (
+
+          {activePage === 'applications' && (
             <DataTable
-              data={state.applications}
+              data={filteredApplications}
               columns={appColumns}
               keyExtractor={(a) => a.id}
+              searchPlaceholder="Search ref #, business name, owner, city..."
+              emptyMessage="No onboarding applications submitted yet."
+              searchFilter={(a, q) =>
+                a.referenceNumber.toLowerCase().includes(q) ||
+                a.businessName.toLowerCase().includes(q) ||
+                a.ownerName.toLowerCase().includes(q) ||
+                a.city.toLowerCase().includes(q)
+              }
+              toolbarExtra={
+                <>
+                  <select
+                    value={appTypeFilter}
+                    onChange={(e) => setAppTypeFilter(e.target.value as 'All' | BusinessType)}
+                    className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="All">All Business Types</option>
+                    <option value="Pharmacy">Pharmacy</option>
+                    <option value="Pharmaceutical">Pharmaceutical</option>
+                  </select>
+                  <select
+                    value={appStatusFilter}
+                    onChange={(e) => setAppStatusFilter(e.target.value)}
+                    className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="All">All Statuses</option>
+                    <option value="Submitted">Submitted</option>
+                    <option value="UnderReview">Under Review</option>
+                    <option value="Approved">Approved</option>
+                    <option value="Rejected">Rejected</option>
+                  </select>
+                </>
+              }
             />
           )}
-          {reportTab === 'distribution' && (
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-                <h2 className="text-sm font-bold text-[#1E396A] dark:text-white mb-4">
-                  Business Type Distribution ({reportDateRange.toUpperCase()})
-                </h2>
-                <DistributionBreakdown
-                  items={[
-                    {
-                      label: 'Pharmacies',
-                      value: state.tenants.filter((t) => t.businessType === 'Pharmacy').length,
-                      color: '#F05D21',
-                    },
-                    {
-                      label: 'Pharmaceutical Businesses',
-                      value: state.tenants.filter((t) => t.businessType === 'Pharmaceutical').length,
-                      color: '#1E396A',
-                    },
-                  ]}
-                />
+
+          {(activePage === 'tenants_all' ||
+            activePage === 'tenants_pharmacies' ||
+            activePage === 'tenants_pharmaceutical') && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: 'tenants_all', label: 'All Tenants' },
+                      { id: 'tenants_pharmacies', label: 'Pharmacies' },
+                      { id: 'tenants_pharmaceutical', label: 'Pharmaceuticals' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActivePage(tab.id)}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        activePage === tab.id
+                          ? 'bg-[#1E396A] text-white'
+                          : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCreateTenantOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+                >
+                  <Plus className="h-4 w-4" />
+                  Create Tenant
+                </button>
               </div>
-              <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-                <h2 className="text-sm font-bold text-[#1E396A] dark:text-white mb-4">
-                  Tenant Operational Status
-                </h2>
-                <DistributionBreakdown
-                  items={[
-                    {
-                      label: 'Active',
-                      value: state.tenants.filter((t) => t.status === 'Active').length,
-                      color: '#16A34A',
-                    },
-                    {
-                      label: 'Suspended',
-                      value: state.tenants.filter((t) => t.status === 'Suspended').length,
-                      color: '#DC2626',
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-          )}
-          {reportTab === 'growth' && (
-            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-              <h2 className="text-sm font-bold text-[#1E396A] dark:text-white mb-4">
-                Monthly Tenant Onboarding Growth
-              </h2>
-              <SimpleBarChart
-                data={tenantGrowthData}
-                primaryColor="#1E396A"
-                secondaryColor="#F05D21"
-                primaryLabel="Pharmacies"
-                secondaryLabel="Pharmaceutical"
+
+              <DataTable
+                data={tenantList}
+                columns={tenantColumns}
+                keyExtractor={(t) => t.id}
+                searchPlaceholder="Search tenant code, name, city..."
+                emptyMessage="No tenants found in this category."
+                searchFilter={(t, q) =>
+                  t.code.toLowerCase().includes(q) ||
+                  t.businessName.toLowerCase().includes(q) ||
+                  t.city.toLowerCase().includes(q)
+                }
               />
             </div>
           )}
-          {reportTab === 'activity' && (
-            <DataTable
-              data={superAdminActivities}
-              columns={auditColumns}
-              keyExtractor={(l) => l.id}
-            />
-          )}
-        </div>
-      )}
 
-      {activePage === 'notifications' && (
-        <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#1E396A] dark:text-white">Platform Notifications</h2>
-            <button
-              type="button"
-              onClick={() => markAllNotificationsRead('super_admin')}
-              className="text-xs font-semibold text-[#396BA4] dark:text-sky-400 hover:underline"
-            >
-              Mark all as read
-            </button>
-          </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {superNotifications.map((n) => (
-              <div
-                key={n.id}
-                className={`px-5 py-4 flex items-start justify-between gap-4 ${
-                  n.read ? 'bg-white dark:bg-[#111B2E]' : 'bg-[#F4F6F9]/60 dark:bg-slate-800/40'
-                }`}
-              >
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{n.message}</p>
-                  <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">{n.date}</p>
+          {activePage === 'accounts' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Manage provisioned accounts, password reset policies, and role assignments. Plaintext passwords are never stored.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewAccountForm({
+                      tenantId: tenants[0]?.id || '',
+                      fullName: '',
+                      email: '',
+                      roleName: 'PharmacyAdmin',
+                      temporaryPassword: generateCsprngTempPassword(16),
+                      mustChangePassword: true,
+                    });
+                    setCreateAccountOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+                >
+                  <Plus className="h-4 w-4" />
+                  Create Initial Account
+                </button>
+              </div>
+
+              <DataTable
+                data={accounts}
+                columns={accountColumns}
+                keyExtractor={(a) => a.id}
+                searchPlaceholder="Search administrator name, email..."
+                emptyMessage="No user accounts found."
+                searchFilter={(a, q) =>
+                  a.fullName.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
+                }
+              />
+            </div>
+          )}
+
+          {activePage === 'reports' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={reportPeriod}
+                    onChange={(e) =>
+                      setReportPeriod(e.target.value as 'weekly' | 'monthly' | 'yearly')
+                    }
+                    className="px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
                 </div>
-                {!n.read && (
+                <button
+                  type="button"
+                  onClick={exportCsvReport}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#396BA4] hover:bg-[#2d588a] text-white text-xs font-semibold"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-6">
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+                  <h2 className="text-sm font-bold text-[#1E396A] dark:text-white mb-4">
+                    Business Type Distribution
+                  </h2>
+                  <DistributionBreakdown
+                    items={[
+                      {
+                        label: 'Pharmacies',
+                        value:
+                          reportSummary?.platform?.activePharmacyTenants ?? kpis.totalPharmacies,
+                        color: '#F05D21',
+                      },
+                      {
+                        label: 'Pharmaceutical Businesses',
+                        value:
+                          reportSummary?.platform?.activePharmaceuticalTenants ??
+                          kpis.totalPharmaceuticals,
+                        color: '#1E396A',
+                      },
+                    ]}
+                  />
+                </div>
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+                  <h2 className="text-sm font-bold text-[#1E396A] dark:text-white mb-4">
+                    Tenant Operational Status
+                  </h2>
+                  <DistributionBreakdown
+                    items={[
+                      {
+                        label: 'Active',
+                        value: tenants.filter((t) => normalizeTenantStatus(t.status) === 'Active')
+                          .length,
+                        color: '#16A34A',
+                      },
+                      {
+                        label: 'Suspended',
+                        value: tenants.filter(
+                          (t) => normalizeTenantStatus(t.status) === 'Suspended'
+                        ).length,
+                        color: '#DC2626',
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {reportCatalog.length > 0 && (
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">
+                    Platform Report Catalog
+                  </h3>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {reportCatalog.map((def) => (
+                      <div
+                        key={def.code}
+                        className="p-4 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-[#1E396A] dark:text-white">
+                            {def.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            {def.description}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await reportsService.execute(def.code, reportPeriod);
+                              showToast(`Executed ${def.title} (${reportPeriod}).`);
+                              await loadPlatformData();
+                            } catch (err) {
+                              showToast(
+                                err instanceof ApiError ? err.message : 'Report execution failed.',
+                                'error'
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1E396A] text-white text-xs font-semibold"
+                        >
+                          <Play className="h-3 w-3" />
+                          Run Report
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {reportExecutions.length > 0 && (
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">
+                    Recent Report Executions
+                  </h3>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                    {reportExecutions.map((ex) => (
+                      <div key={ex.id} className="py-2 flex items-center justify-between gap-3">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {ex.reportTitle} ({ex.periodFilter})
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                          {ex.requestedByEmail} · {ex.executedAtUtc.slice(0, 10)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activePage === 'notifications' && (
+            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#1E396A] dark:text-white">
+                  Platform Notifications
+                </h2>
+                {unreadCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => markNotificationRead(n.id)}
-                    className="px-3 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                    onClick={handleMarkAllRead}
+                    className="text-xs font-semibold text-[#396BA4] dark:text-sky-400 hover:underline"
                   >
-                    Mark Read
+                    Mark all as read
                   </button>
                 )}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {activePage === 'audit_logs' && (
-        <DataTable
-          data={superAdminActivities}
-          columns={auditColumns}
-          keyExtractor={(l) => l.id}
-          searchPlaceholder="Search actor, action, resource, description..."
-          searchFilter={(l, q) =>
-            l.actor.toLowerCase().includes(q) ||
-            l.action.toLowerCase().includes(q) ||
-            l.resourceId.toLowerCase().includes(q) ||
-            l.description.toLowerCase().includes(q)
-          }
-        />
-      )}
-
-      {activePage === 'files' && (
-        <DataTable
-          data={state.platformFiles}
-          columns={fileColumns}
-          keyExtractor={(f) => f.id}
-          searchPlaceholder="Search document name or tenant..."
-          searchFilter={(f, q) =>
-            f.fileName.toLowerCase().includes(q) ||
-            f.tenantName.toLowerCase().includes(q) ||
-            f.category.toLowerCase().includes(q)
-          }
-        />
-      )}
-
-      {activePage === 'system_config' && (
-        <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6 max-w-3xl space-y-5">
-          <div>
-            <h2 className="text-base font-bold text-[#1E396A] dark:text-white">Platform Configuration</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Global defaults applied across newly provisioned Pharmacy and Pharmaceutical tenants.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Platform Display Name
-              </label>
-              <input
-                type="text"
-                value={configDraft.platformName}
-                onChange={(e) =>
-                  setConfigDraft({ ...configDraft, platformName: e.target.value })
-                }
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {notifications.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No platform notifications recorded yet.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`px-5 py-4 flex items-start justify-between gap-4 ${
+                        n.isRead
+                          ? 'bg-white dark:bg-[#111B2E]'
+                          : 'bg-[#F4F6F9]/60 dark:bg-slate-800/40'
+                      }`}
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {n.title}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                          {n.message}
+                        </p>
+                        <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                          {n.createdAtUtc.slice(0, 10)}
+                        </p>
+                      </div>
+                      {!n.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkNotificationRead(n.id)}
+                          className="px-3 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 shrink-0"
+                        >
+                          Mark Read
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Support Contact Email
-              </label>
-              <input
-                type="email"
-                value={configDraft.supportEmail}
-                onChange={(e) =>
-                  setConfigDraft({ ...configDraft, supportEmail: e.target.value })
-                }
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Near-Expiry Alert Window (Days)
-              </label>
-              <input
-                type="number"
-                value={configDraft.expiryAlertDays}
-                onChange={(e) =>
-                  setConfigDraft({
-                    ...configDraft,
-                    expiryAlertDays: Number(e.target.value) || 90,
-                  })
-                }
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Session Timeout (Minutes)
-              </label>
-              <input
-                type="number"
-                value={configDraft.sessionTimeoutMinutes}
-                onChange={(e) =>
-                  setConfigDraft({
-                    ...configDraft,
-                    sessionTimeoutMinutes: Number(e.target.value) || 30,
-                  })
-                }
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-              />
-            </div>
-          </div>
+          )}
 
-          <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={configDraft.enforceFirstLoginPasswordChange}
-              onChange={(e) =>
-                setConfigDraft({
-                  ...configDraft,
-                  enforceFirstLoginPasswordChange: e.target.checked,
-                })
+          {activePage === 'audit_logs' && (
+            <DataTable
+              data={auditEntries}
+              columns={auditColumns}
+              keyExtractor={(l) => l.id}
+              searchPlaceholder="Search actor, action, resource, description..."
+              emptyMessage="No audit log entries recorded yet."
+              searchFilter={(l, q) =>
+                l.actorEmail.toLowerCase().includes(q) ||
+                l.action.toLowerCase().includes(q) ||
+                l.resourceId.toLowerCase().includes(q) ||
+                l.description.toLowerCase().includes(q)
               }
-              className="rounded border-slate-300 dark:border-slate-600"
             />
-            Enforce mandatory password change on first login for newly provisioned tenant admins
-          </label>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              updateSystemConfig(configDraft);
-              showToast('Platform configuration saved and logged to audit trail.');
-            }}
-            className="px-5 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-sm font-semibold"
-          >
-            Save Configuration
-          </button>
-        </div>
-      )}
+          {activePage === 'files' && (
+            <div className="space-y-4">
+              <div className="flex justify-end">
+                <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploadingFile ? 'Uploading...' : 'Upload Platform Document'}
+                  <input
+                    type="file"
+                    disabled={uploadingFile}
+                    onChange={handleUploadFile}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <DataTable
+                data={storedFiles}
+                columns={fileColumns}
+                keyExtractor={(f) => f.id}
+                searchPlaceholder="Search document name or uploader..."
+                emptyMessage="No platform documents stored yet."
+                searchFilter={(f, q) =>
+                  f.originalFileName.toLowerCase().includes(q) ||
+                  f.uploadedByEmail.toLowerCase().includes(q) ||
+                  f.category.toLowerCase().includes(q)
+                }
+              />
+            </div>
+          )}
 
-      {activePage === 'search' && (
-        <div className="space-y-4">
-          <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-              Search Across Applications, Tenants, and Accounts
-            </label>
-            <input
-              type="text"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-              placeholder="Type business name, ref #, city, or email..."
-              className="w-full px-4 py-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#396BA4]"
-            />
-          </div>
+          {activePage === 'system_config' && (
+            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6 max-w-3xl space-y-5">
+              <div>
+                <h2 className="text-base font-bold text-[#1E396A] dark:text-white">
+                  Platform Configuration
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Global defaults applied across newly provisioned Pharmacy and Pharmaceutical tenants.
+                </p>
+              </div>
 
-          <div className="grid md:grid-cols-2 gap-6">
-            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">Matching Tenants</h3>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Platform Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={configDraft.platformName}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, platformName: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Support Contact Email
+                  </label>
+                  <input
+                    type="email"
+                    value={configDraft.supportEmail}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, supportEmail: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Support Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={configDraft.supportPhone}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, supportPhone: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Default Near-Expiry Alert Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    value={configDraft.defaultExpiryAlertDays}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        defaultExpiryAlertDays: Number(e.target.value) || 90,
+                      })
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white tabular-nums"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-2.5">
-                {state.tenants
-                  .filter(
-                    (t) =>
-                      !globalSearch.trim() ||
-                      t.businessName.toLowerCase().includes(globalSearch.toLowerCase()) ||
-                      t.code.toLowerCase().includes(globalSearch.toLowerCase()) ||
-                      t.city.toLowerCase().includes(globalSearch.toLowerCase())
-                  )
-                  .map((t) => (
-                    <div
-                      key={t.id}
-                      className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900 dark:text-white">{t.businessName}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {t.code} · {t.businessType} · {t.city}
-                        </p>
-                      </div>
-                      <StatusLabel label={t.status} />
-                    </div>
-                  ))}
+                <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={configDraft.enforceFirstLoginPasswordChange}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        enforceFirstLoginPasswordChange: e.target.checked,
+                      })
+                    }
+                  />
+                  Enforce mandatory password change on first login for newly provisioned tenant admins
+                </label>
+                <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={configDraft.allowPublicApplications}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        allowPublicApplications: e.target.checked,
+                      })
+                    }
+                  />
+                  Accept new business applications on the public website
+                </label>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={handleSaveConfig}
+                className="px-5 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-sm font-semibold disabled:opacity-40"
+              >
+                {savingConfig ? 'Saving...' : 'Save Configuration'}
+              </button>
+            </div>
+          )}
+
+          {activePage === 'search' && (
+            <div className="space-y-4">
+              <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  Search Across Applications, Tenants, and Accounts
+                </label>
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  placeholder="Type business name, ref #, city, or email..."
+                  className="w-full px-4 py-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white focus:outline-none focus:border-[#396BA4]"
+                />
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-6">
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">
+                    Matching Tenants
+                  </h3>
+                  <div className="space-y-2.5">
+                    {tenants
+                      .filter(
+                        (t) =>
+                          !globalSearch.trim() ||
+                          t.businessName.toLowerCase().includes(globalSearch.toLowerCase()) ||
+                          t.code.toLowerCase().includes(globalSearch.toLowerCase()) ||
+                          t.city.toLowerCase().includes(globalSearch.toLowerCase())
+                      )
+                      .map((t) => (
+                        <div
+                          key={t.id}
+                          className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
+                        >
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                              {t.businessName}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              {t.code} · {normalizeTenantType(t.businessType)} · {t.city}
+                            </p>
+                          </div>
+                          <StatusLabel label={formatTenantStatusLabel(t.status)} />
+                        </div>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                  <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">
+                    Matching Applications
+                  </h3>
+                  <div className="space-y-2.5">
+                    {applications
+                      .filter(
+                        (a) =>
+                          !globalSearch.trim() ||
+                          a.businessName.toLowerCase().includes(globalSearch.toLowerCase()) ||
+                          a.referenceNumber.toLowerCase().includes(globalSearch.toLowerCase())
+                      )
+                      .map((a) => (
+                        <div
+                          key={a.id}
+                          className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
+                        >
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                              {a.businessName}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              {a.referenceNumber} · {normalizeTenantType(a.businessType)}
+                            </p>
+                          </div>
+                          <StatusLabel label={a.status} />
+                        </div>
+                      ))}
+                  </div>
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <h3 className="text-sm font-bold text-[#1E396A] dark:text-white mb-3">Matching Applications</h3>
-              <div className="space-y-2.5">
-                {state.applications
-                  .filter(
-                    (a) =>
-                      !globalSearch.trim() ||
-                      a.businessName.toLowerCase().includes(globalSearch.toLowerCase()) ||
-                      a.refNumber.toLowerCase().includes(globalSearch.toLowerCase())
-                  )
-                  .map((a) => (
-                    <div
-                      key={a.id}
-                      className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900 dark:text-white">{a.businessName}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {a.refNumber} · {a.businessType}
-                        </p>
-                      </div>
-                      <StatusLabel label={a.status} />
-                    </div>
-                  ))}
+          {activePage === 'settings' && (
+            <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6 max-w-2xl space-y-5">
+              <h2 className="text-base font-bold text-[#1E396A] dark:text-white">
+                Platform Administrator Profile
+              </h2>
+              <div className="grid sm:grid-cols-2 gap-4 text-sm">
+                <div className="p-4 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Signed-in Super Admin</p>
+                  <p className="font-semibold text-[#1E396A] dark:text-white mt-1">{adminName}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    {user?.email || '—'}
+                  </p>
+                </div>
+                <div className="p-4 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Platform Organization</p>
+                  <p className="font-semibold text-[#1E396A] dark:text-white mt-1">
+                    {platformSettings?.platformName || "MI'AH ICT Solutions"}
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    Governance Control · {roles.length} Configured Roles
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {activePage === 'settings' && (
-        <div className="bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 rounded-xl p-6 max-w-2xl space-y-5">
-          <h2 className="text-base font-bold text-[#1E396A] dark:text-white">Administrator Profile &amp; Data Controls</h2>
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <div className="p-4 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Signed-in Super Admin</p>
-              <p className="font-semibold text-[#1E396A] dark:text-white mt-1">Amina Farah Hassan</p>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">superadmin@miahict.so</p>
-            </div>
-            <div className="p-4 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Organization</p>
-              <p className="font-semibold text-[#1E396A] dark:text-white mt-1">MI&apos;AH ICT Solutions</p>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">Platform Operations Control</p>
-            </div>
-          </div>
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Restore Initial Sample Data</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Reset all applications, tenants, accounts, and workspace transactions to baseline records.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                restoreSampleData();
-                showToast('Original sample data restored.');
-              }}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#F05D21] text-xs font-semibold text-slate-800 dark:text-slate-200 shrink-0"
-            >
-              Restore Sample Data
-            </button>
-          </div>
-        </div>
+          )}
+        </>
       )}
 
       {/* Application Details Modal */}
@@ -1656,29 +2051,25 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         title={selectedApp?.businessName || 'Application Details'}
         subtitle={
           selectedApp
-            ? `${selectedApp.refNumber} · ${selectedApp.businessType} · Submitted ${selectedApp.submittedAt}`
+            ? `${selectedApp.referenceNumber} · ${normalizeTenantType(selectedApp.businessType)} · Submitted ${selectedApp.createdAtUtc.slice(0, 10)}`
             : ''
         }
         footer={
           selectedApp && (
             <>
-              {(selectedApp.status === 'Submitted' || selectedApp.status === 'Under Review') && (
+              {(selectedApp.status === 'Submitted' ||
+                selectedApp.status === 'UnderReview' ||
+                selectedApp.status === 'Under Review') && (
                 <>
                   {selectedApp.status === 'Submitted' && (
                     <button
                       type="button"
-                      onClick={() => {
-                        verifyApplication(selectedApp.id);
-                        setSelectedApp({
-                          ...selectedApp,
-                          status: 'Under Review',
-                        });
-                        showToast(`Information verified for ${selectedApp.refNumber}.`);
-                      }}
+                      disabled={processingAppId === selectedApp.id}
+                      onClick={() => handleVerifyApp(selectedApp)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#396BA4] hover:bg-[#2d588a] text-white text-xs font-semibold"
                     >
                       <ShieldCheck className="h-4 w-4" />
-                      Verify Information
+                      Mark Under Review
                     </button>
                   )}
                   <button
@@ -1689,27 +2080,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       setRejectModalApp(target);
                       setRejectReason('');
                     }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 text-xs font-semibold"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 text-xs font-semibold"
                   >
                     <XCircle className="h-4 w-4" />
                     Reject
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      const res = approveApplication(selectedApp.id);
-                      setSelectedApp(null);
-                      if (res) {
-                        setProvisionSummary({
-                          tenant: res.tenant,
-                          account: res.account,
-                          source: 'Application Approval',
-                        });
-                        showToast(
-                          `Approved ${selectedApp.businessName}. Provisioned tenant ${res.tenant.code} & admin account.`
-                        );
-                      }
-                    }}
+                    disabled={processingAppId === selectedApp.id}
+                    onClick={() => handleApproveApp(selectedApp)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-semibold"
                   >
                     <CheckCircle2 className="h-4 w-4" />
@@ -1730,15 +2109,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       >
         {selectedApp && (
           <div className="space-y-4 text-sm">
-            <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Current Application Status</span>
+            <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                Application Status
+              </span>
               <StatusLabel label={selectedApp.status} />
             </div>
-
             <div className="grid sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Owner / Authorized Contact</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{selectedApp.ownerName}</p>
+                <p className="text-slate-500 dark:text-slate-400">Owner / Contact</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {selectedApp.ownerName}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Email &amp; Phone</p>
@@ -1753,30 +2135,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">MOH Practicing License #</p>
+                <p className="text-slate-500 dark:text-slate-400">MOH License #</p>
                 <p className="font-mono font-semibold text-[#1E396A] dark:text-sky-300 mt-0.5">
                   {selectedApp.licenseNumber}
                 </p>
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <p className="text-slate-500 dark:text-slate-400">City &amp; Address</p>
                 <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
                   {selectedApp.city} — {selectedApp.address}
                 </p>
               </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Facility Details</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">{selectedApp.facilityDetail}</p>
-              </div>
             </div>
-
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Applicant Notes</p>
-              <p className="mt-1 text-xs text-slate-700 dark:text-slate-300 p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-                {selectedApp.notes || 'No additional notes provided.'}
-              </p>
-            </div>
-
             {selectedApp.rejectionReason && (
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900/60 text-xs text-red-900 dark:text-red-200">
                 <span className="font-semibold">Rejection Reason: </span>
@@ -1792,7 +2162,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         open={rejectModalApp !== null}
         onClose={() => setRejectModalApp(null)}
         title="Reject Application"
-        subtitle={rejectModalApp ? `${rejectModalApp.refNumber} · ${rejectModalApp.businessName}` : ''}
+        subtitle={
+          rejectModalApp
+            ? `${rejectModalApp.referenceNumber} · ${rejectModalApp.businessName}`
+            : ''
+        }
         maxWidthClass="max-w-lg"
         footer={
           <>
@@ -1805,14 +2179,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </button>
             <button
               type="button"
-              disabled={!rejectReason.trim()}
-              onClick={() => {
-                if (rejectModalApp && rejectReason.trim()) {
-                  rejectApplication(rejectModalApp.id, rejectReason.trim());
-                  showToast(`Application ${rejectModalApp.refNumber} rejected.`);
-                  setRejectModalApp(null);
-                }
-              }}
+              disabled={!rejectReason.trim() || processingAppId !== null}
+              onClick={handleRejectApp}
               className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-40"
             >
               Confirm Rejection
@@ -1821,375 +2189,25 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         }
       >
         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-          Rejection Reason (visible in application status lookup) *
+          Rejection Reason *
         </label>
         <textarea
           rows={3}
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}
           placeholder="Specify missing registration or licensing documentation..."
-          className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#DC2626]"
+          className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
         />
       </Modal>
 
-      {/* Tenant Details Modal */}
-      <Modal
-        open={selectedTenant !== null}
-        onClose={() => setSelectedTenant(null)}
-        title={selectedTenant?.businessName || 'Tenant Details'}
-        subtitle={selectedTenant ? `${selectedTenant.code} · ${selectedTenant.businessType}` : ''}
-      >
-        {selectedTenant && (
-          <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800">
-              <span className="font-medium text-slate-600 dark:text-slate-300">Tenant Status</span>
-              <StatusLabel label={selectedTenant.status} />
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Owner / Admin</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{selectedTenant.ownerName}</p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Contact</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {selectedTenant.email} · {selectedTenant.phone}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Address</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                  {selectedTenant.city} — {selectedTenant.address}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Subscription &amp; Created</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                  {selectedTenant.plan} · Since {selectedTenant.createdAt}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Active Users</p>
-                <p className="font-semibold text-[#1E396A] dark:text-sky-300 tabular-nums mt-0.5">
-                  {selectedTenant.usersCount}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Monthly Transactions</p>
-                <p className="font-semibold text-[#1E396A] dark:text-sky-300 tabular-nums mt-0.5">
-                  {selectedTenant.monthlyTransactions}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Create Initial Account Modal */}
-      <Modal
-        open={createAccountOpen}
-        onClose={() => setCreateAccountOpen(false)}
-        title="Provision Initial Admin Account"
-        subtitle="Password is generated securely and never displayed in plaintext."
-        maxWidthClass="max-w-lg"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCreateAccountOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={!newAccountForm.fullName.trim() || !newAccountForm.email.includes('@')}
-              onClick={() => {
-                createAccount(newAccountForm);
-                setCreateAccountOpen(false);
-                showToast(`Initial account provisioned for ${newAccountForm.email}.`);
-                setNewAccountForm({
-                  tenantId: state.tenants[0]?.id || '',
-                  fullName: '',
-                  email: '',
-                  role: 'Pharmacy Admin',
-                  requirePasswordChange: true,
-                });
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              Create Account
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Target Tenant Organization
-            </label>
-            <select
-              value={newAccountForm.tenantId}
-              onChange={(e) => setNewAccountForm({ ...newAccountForm, tenantId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-            >
-              {state.tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.businessName} ({t.businessType})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Administrator Full Name *
-            </label>
-            <input
-              type="text"
-              value={newAccountForm.fullName}
-              onChange={(e) => setNewAccountForm({ ...newAccountForm, fullName: e.target.value })}
-              placeholder="Dr. ..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Work Email *
-            </label>
-            <input
-              type="email"
-              value={newAccountForm.email}
-              onChange={(e) => setNewAccountForm({ ...newAccountForm, email: e.target.value })}
-              placeholder="admin@pharmacy.so"
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Account Role
-            </label>
-            <select
-              value={newAccountForm.role}
-              onChange={(e) =>
-                setNewAccountForm({
-                  ...newAccountForm,
-                  role: e.target.value as 'Pharmacy Admin' | 'Pharmaceutical Admin' | 'Super Admin',
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-            >
-              <option value="Pharmacy Admin">Pharmacy Admin</option>
-              <option value="Pharmaceutical Admin">Pharmaceutical Admin</option>
-              <option value="Super Admin">Super Admin</option>
-            </select>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={newAccountForm.requirePasswordChange}
-              onChange={(e) =>
-                setNewAccountForm({
-                  ...newAccountForm,
-                  requirePasswordChange: e.target.checked,
-                })
-              }
-            />
-            Require password change on first login
-          </label>
-        </div>
-      </Modal>
-
-      {/* Manual Create Tenant & Account Modal */}
-      <Modal
-        open={createTenantOpen}
-        onClose={() => setCreateTenantOpen(false)}
-        title="Create Tenant & Provision Initial Account"
-        subtitle="Creates an isolated Pharmacy or Pharmaceutical workspace and triggers simulated welcome delivery."
-        maxWidthClass="max-w-xl"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCreateTenantOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={
-                !newTenantForm.businessName.trim() ||
-                !newTenantForm.ownerName.trim() ||
-                !newTenantForm.email.includes('@')
-              }
-              onClick={() => {
-                const res = createTenantWithAccount({
-                  ...newTenantForm,
-                  address: newTenantForm.address || `${newTenantForm.city} Commercial District`,
-                  registrationNumber:
-                    newTenantForm.registrationNumber || `SOM-REG-${Math.floor(10000 + Math.random() * 89999)}`,
-                });
-                setCreateTenantOpen(false);
-                setProvisionSummary({
-                  tenant: res.tenant,
-                  account: res.account,
-                  source: 'Manual Provisioning',
-                });
-                showToast(`Created ${res.tenant.businessName} (${res.tenant.code}).`);
-                setNewTenantForm({
-                  businessName: '',
-                  businessType: 'Pharmacy',
-                  ownerName: '',
-                  email: '',
-                  phone: '+252 61 ',
-                  city: 'Mogadishu',
-                  address: '',
-                  registrationNumber: '',
-                });
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              Create Tenant &amp; Provision
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setNewTenantForm({ ...newTenantForm, businessType: 'Pharmacy' })}
-              className={`p-3 rounded-xl border text-left transition-colors ${
-                newTenantForm.businessType === 'Pharmacy'
-                  ? 'border-[#F05D21] bg-orange-50/60 dark:bg-orange-950/30'
-                  : 'border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              <p className="text-xs font-bold text-[#1E396A] dark:text-white">Pharmacy Tenant</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Includes POS, Inventory &amp; Laboratory
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setNewTenantForm({ ...newTenantForm, businessType: 'Pharmaceutical' })
-              }
-              className={`p-3 rounded-xl border text-left transition-colors ${
-                newTenantForm.businessType === 'Pharmaceutical'
-                  ? 'border-[#1E396A] dark:border-[#396BA4] bg-blue-50/60 dark:bg-blue-950/30'
-                  : 'border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              <p className="text-xs font-bold text-[#1E396A] dark:text-white">
-                Pharmaceutical Tenant
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Bulk supply, warehouse &amp; B2B receivables
-              </p>
-            </button>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Business Name *
-              </label>
-              <input
-                type="text"
-                value={newTenantForm.businessName}
-                onChange={(e) =>
-                  setNewTenantForm({ ...newTenantForm, businessName: e.target.value })
-                }
-                placeholder="Organization Name"
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Owner / Admin Full Name *
-              </label>
-              <input
-                type="text"
-                value={newTenantForm.ownerName}
-                onChange={(e) =>
-                  setNewTenantForm({ ...newTenantForm, ownerName: e.target.value })
-                }
-                placeholder="Dr. / Admin Name"
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Admin Email *
-              </label>
-              <input
-                type="email"
-                value={newTenantForm.email}
-                onChange={(e) => setNewTenantForm({ ...newTenantForm, email: e.target.value })}
-                placeholder="admin@business.so"
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Phone / WhatsApp *
-              </label>
-              <input
-                type="tel"
-                value={newTenantForm.phone}
-                onChange={(e) => setNewTenantForm({ ...newTenantForm, phone: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                City
-              </label>
-              <select
-                value={newTenantForm.city}
-                onChange={(e) => setNewTenantForm({ ...newTenantForm, city: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-              >
-                <option value="Mogadishu">Mogadishu</option>
-                <option value="Hargeisa">Hargeisa</option>
-                <option value="Garowe">Garowe</option>
-                <option value="Bosaso">Bosaso</option>
-                <option value="Kismayo">Kismayo</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Registration #
-              </label>
-              <input
-                type="text"
-                value={newTenantForm.registrationNumber}
-                onChange={(e) =>
-                  setNewTenantForm({ ...newTenantForm, registrationNumber: e.target.value })
-                }
-                placeholder="SOM-REG-XXXXX"
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Simulated 6-Step Tenant Provisioning Confirmation Modal */}
+      {/* Application Provisioning Result Modal (One-Time Temporary Password) */}
       <Modal
         open={provisionSummary !== null}
         onClose={() => setProvisionSummary(null)}
-        title="Tenant Provisioning Completed"
+        title="Tenant & Initial Admin Provisioned"
         subtitle={
           provisionSummary
-            ? `${provisionSummary.source} · ${provisionSummary.tenant.code}`
+            ? `${provisionSummary.tenantCode} · ${provisionSummary.application.businessName}`
             : ''
         }
         maxWidthClass="max-w-lg"
@@ -2205,206 +2223,135 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       >
         {provisionSummary && (
           <div className="space-y-4 text-xs">
-            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-900">
+            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-900 space-y-1">
               <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                {provisionSummary.tenant.businessName} ({provisionSummary.tenant.businessType})
+                Tenant Provisioned: {provisionSummary.tenantCode}
               </p>
-              <p className="mt-0.5 text-emerald-800 dark:text-emerald-300">
-                Admin Account: <span className="font-mono">{provisionSummary.account.email}</span>
+              <p className="text-emerald-800 dark:text-emerald-300">
+                Admin Email: <span className="font-mono">{provisionSummary.adminEmail}</span>
+              </p>
+              <p className="text-emerald-800 dark:text-emerald-300">
+                WhatsApp Dispatch: {provisionSummary.whatsAppDispatchStatus}
               </p>
             </div>
 
-            <div className="space-y-2">
-              {[
-                `1. Isolated tenant workspace created (${provisionSummary.tenant.code})`,
-                `2. Business role assigned: ${provisionSummary.account.role}`,
-                '3. Initial encrypted access token & secure credential link generated (plaintext never stored)',
-                `4. Welcome onboarding message prepared for ${provisionSummary.tenant.ownerName}`,
-                `5. Simulated Email (${provisionSummary.tenant.email}) & WhatsApp (${provisionSummary.tenant.phone}) dispatch: Delivered`,
-                '6. Mandatory first-login password change policy enforced on initial sign-in',
-              ].map((step) => (
-                <div
-                  key={step}
-                  className="flex items-start gap-2 p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]"
-                >
-                  <CheckCircle2 className="h-4 w-4 text-[#16A34A] dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="text-slate-700 dark:text-slate-200">{step}</span>
+            {provisionSummary.temporaryPassword && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 space-y-2">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  One-Time Temporary Password (Shown Once Only)
+                </p>
+                <div className="flex items-center justify-between gap-2 p-2 rounded bg-white dark:bg-[#0D1628] border border-amber-200 dark:border-amber-800">
+                  <code className="font-mono font-bold text-[#1E396A] dark:text-sky-300">
+                    {provisionSummary.temporaryPassword}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(provisionSummary.temporaryPassword);
+                      showToast('Copied temporary password to clipboard.');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1E396A] text-white font-semibold"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </button>
                 </div>
-              ))}
+                <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                  Deliver securely to the administrator. Mandatory password change is enforced on first sign-in.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* One-Time Created / Reset Account Credential Modal */}
+      <Modal
+        open={oneTimeAccountCredential !== null}
+        onClose={() => setOneTimeAccountCredential(null)}
+        title={oneTimeAccountCredential?.actionLabel || 'Temporary Credential Issued'}
+        subtitle={oneTimeAccountCredential?.email || ''}
+        maxWidthClass="max-w-md"
+        footer={
+          <button
+            type="button"
+            onClick={() => setOneTimeAccountCredential(null)}
+            className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold"
+          >
+            Done
+          </button>
+        }
+      >
+        {oneTimeAccountCredential && (
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-600 dark:text-slate-300">
+              Share this one-time temporary password over a secure out-of-band channel. It is hashed in ASP.NET Core Identity and will not be shown again.
+            </p>
+            <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700">
+              <code className="font-mono font-bold text-[#1E396A] dark:text-sky-300">
+                {oneTimeAccountCredential.temporaryPassword}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(oneTimeAccountCredential.temporaryPassword);
+                  showToast('Copied temporary password.');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1E396A] text-white font-semibold"
+              >
+                <Copy className="h-3 w-3" />
+                Copy
+              </button>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Edit Application Modal */}
+      {/* Tenant Details Modal */}
       <Modal
-        open={editingApp !== null}
-        onClose={() => setEditingApp(null)}
-        title={`Edit Application — ${editingApp?.refNumber || ''}`}
-        maxWidthClass="max-w-xl"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditingApp(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={!editAppForm.businessName.trim() || !editAppForm.ownerName.trim()}
-              onClick={() => {
-                if (!editingApp) return;
-                updateApplication(editingApp.id, {
-                  businessName: editAppForm.businessName.trim(),
-                  businessType: editAppForm.businessType,
-                  ownerName: editAppForm.ownerName.trim(),
-                  email: editAppForm.email.trim(),
-                  phone: editAppForm.phone.trim(),
-                  city: editAppForm.city.trim(),
-                  address: editAppForm.address.trim(),
-                  registrationNumber: editAppForm.registrationNumber.trim(),
-                  licenseNumber: editAppForm.licenseNumber.trim(),
-                  facilityDetail: editAppForm.facilityDetail.trim(),
-                  notes: editAppForm.notes.trim(),
-                });
-                showToast(`Updated application ${editingApp.refNumber}.`);
-                setEditingApp(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              Save Changes
-            </button>
-          </>
+        open={selectedTenant !== null}
+        onClose={() => setSelectedTenant(null)}
+        title={selectedTenant?.businessName || 'Tenant Details'}
+        subtitle={
+          selectedTenant
+            ? `${selectedTenant.code} · ${normalizeTenantType(selectedTenant.businessType)}`
+            : ''
         }
       >
-        <div className="space-y-3.5">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Business Name *
-              </label>
-              <input
-                type="text"
-                value={editAppForm.businessName}
-                onChange={(e) => setEditAppForm({ ...editAppForm, businessName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
+        {selectedTenant && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
+              <span className="font-medium text-slate-600 dark:text-slate-300">Tenant Status</span>
+              <StatusLabel label={formatTenantStatusLabel(selectedTenant.status)} />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Business Type
-              </label>
-              <select
-                value={editAppForm.businessType}
-                onChange={(e) =>
-                  setEditAppForm({ ...editAppForm, businessType: e.target.value as BusinessType })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Pharmacy">Pharmacy</option>
-                <option value="Pharmaceutical">Pharmaceutical</option>
-              </select>
-            </div>
-          </div>
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Owner Name *
-              </label>
-              <input
-                type="text"
-                value={editAppForm.ownerName}
-                onChange={(e) => setEditAppForm({ ...editAppForm, ownerName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                value={editAppForm.email}
-                onChange={(e) => setEditAppForm({ ...editAppForm, email: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Phone
-              </label>
-              <input
-                type="tel"
-                value={editAppForm.phone}
-                onChange={(e) => setEditAppForm({ ...editAppForm, phone: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">Owner / Admin</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {selectedTenant.ownerName}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">Contact</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {selectedTenant.contactEmail} · {selectedTenant.contactPhone}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">Address</p>
+                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                  {selectedTenant.city} — {selectedTenant.address}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">Registration &amp; License</p>
+                <p className="font-mono font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                  {selectedTenant.registrationNumber} · {selectedTenant.licenseNumber}
+                </p>
+              </div>
             </div>
           </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                City
-              </label>
-              <input
-                type="text"
-                value={editAppForm.city}
-                onChange={(e) => setEditAppForm({ ...editAppForm, city: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Address
-              </label>
-              <input
-                type="text"
-                value={editAppForm.address}
-                onChange={(e) => setEditAppForm({ ...editAppForm, address: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Commercial Registration #
-              </label>
-              <input
-                type="text"
-                value={editAppForm.registrationNumber}
-                onChange={(e) =>
-                  setEditAppForm({ ...editAppForm, registrationNumber: e.target.value })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                MOH License #
-              </label>
-              <input
-                type="text"
-                value={editAppForm.licenseNumber}
-                onChange={(e) => setEditAppForm({ ...editAppForm, licenseNumber: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Notes
-            </label>
-            <textarea
-              rows={2}
-              value={editAppForm.notes}
-              onChange={(e) => setEditAppForm({ ...editAppForm, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-        </div>
+        )}
       </Modal>
 
       {/* Edit Tenant Modal */}
@@ -2412,7 +2359,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         open={editingTenant !== null}
         onClose={() => setEditingTenant(null)}
         title={`Edit Tenant — ${editingTenant?.code || ''}`}
-        maxWidthClass="max-w-xl"
+        maxWidthClass="max-w-lg"
         footer={
           <>
             <button
@@ -2424,26 +2371,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </button>
             <button
               type="button"
-              disabled={!editTenantForm.businessName.trim() || !editTenantForm.ownerName.trim()}
-              onClick={() => {
-                if (!editingTenant) return;
-                updateTenant(editingTenant.id, {
-                  businessName: editTenantForm.businessName.trim(),
-                  businessType: editTenantForm.businessType,
-                  ownerName: editTenantForm.ownerName.trim(),
-                  email: editTenantForm.email.trim(),
-                  phone: editTenantForm.phone.trim(),
-                  city: editTenantForm.city.trim(),
-                  address: editTenantForm.address.trim(),
-                  plan: editTenantForm.plan.trim(),
-                  status: editTenantForm.status,
-                });
-                showToast(`Updated tenant ${editTenantForm.businessName.trim()}.`);
-                setEditingTenant(null);
-              }}
+              disabled={savingTenant}
+              onClick={handleSaveTenantEdit}
               className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Save Changes
+              {savingTenant ? 'Saving...' : 'Save Changes'}
             </button>
           </>
         }
@@ -2465,27 +2397,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Business Type
-              </label>
-              <select
-                value={editTenantForm.businessType}
-                onChange={(e) =>
-                  setEditTenantForm({
-                    ...editTenantForm,
-                    businessType: e.target.value as BusinessType,
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Pharmacy">Pharmacy</option>
-                <option value="Pharmaceutical">Pharmaceutical</option>
-              </select>
-            </div>
-          </div>
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Owner / Admin *
+                Owner Name *
               </label>
               <input
                 type="text"
@@ -2496,30 +2408,21 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                value={editTenantForm.email}
-                onChange={(e) => setEditTenantForm({ ...editTenantForm, email: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Phone
               </label>
               <input
                 type="tel"
-                value={editTenantForm.phone}
-                onChange={(e) => setEditTenantForm({ ...editTenantForm, phone: e.target.value })}
+                value={editTenantForm.contactPhone}
+                onChange={(e) =>
+                  setEditTenantForm({ ...editTenantForm, contactPhone: e.target.value })
+                }
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               />
             </div>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 City
@@ -2531,50 +2434,286 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Address
-              </label>
-              <input
-                type="text"
-                value={editTenantForm.address}
-                onChange={(e) => setEditTenantForm({ ...editTenantForm, address: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Address
+            </label>
+            <input
+              type="text"
+              value={editTenantForm.address}
+              onChange={(e) => setEditTenantForm({ ...editTenantForm, address: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Create Tenant Modal */}
+      <Modal
+        open={createTenantOpen}
+        onClose={() => setCreateTenantOpen(false)}
+        title="Create Tenant Workspace"
+        maxWidthClass="max-w-xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCreateTenantOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                !newTenantForm.businessName.trim() ||
+                !newTenantForm.ownerName.trim() ||
+                !newTenantForm.contactEmail.includes('@') ||
+                savingTenant
+              }
+              onClick={handleCreateTenant}
+              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {savingTenant ? 'Creating...' : 'Create Tenant'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div className="grid sm:grid-cols-2 gap-3">
+            {(['Pharmacy', 'Pharmaceutical'] as const).map((type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setNewTenantForm({ ...newTenantForm, businessType: type })}
+                className={`p-3 rounded-xl border text-left ${
+                  newTenantForm.businessType === type
+                    ? 'border-[#F05D21] bg-orange-50/60 dark:bg-orange-950/30'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <p className="text-xs font-bold text-[#1E396A] dark:text-white">{type} Tenant</p>
+              </button>
+            ))}
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Subscription Plan
+                Business Name *
               </label>
               <input
                 type="text"
-                value={editTenantForm.plan}
-                onChange={(e) => setEditTenantForm({ ...editTenantForm, plan: e.target.value })}
+                value={newTenantForm.businessName}
+                onChange={(e) =>
+                  setNewTenantForm({ ...newTenantForm, businessName: e.target.value })
+                }
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Operational Status
+                Owner Name *
+              </label>
+              <input
+                type="text"
+                value={newTenantForm.ownerName}
+                onChange={(e) => setNewTenantForm({ ...newTenantForm, ownerName: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Contact Email *
+              </label>
+              <input
+                type="email"
+                value={newTenantForm.contactEmail}
+                onChange={(e) =>
+                  setNewTenantForm({ ...newTenantForm, contactEmail: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Contact Phone *
+              </label>
+              <input
+                type="tel"
+                value={newTenantForm.contactPhone}
+                onChange={(e) =>
+                  setNewTenantForm({ ...newTenantForm, contactPhone: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                City *
+              </label>
+              <input
+                type="text"
+                value={newTenantForm.city}
+                onChange={(e) => setNewTenantForm({ ...newTenantForm, city: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Address *
+              </label>
+              <input
+                type="text"
+                value={newTenantForm.address}
+                onChange={(e) => setNewTenantForm({ ...newTenantForm, address: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Commercial Registration # *
+              </label>
+              <input
+                type="text"
+                value={newTenantForm.registrationNumber}
+                onChange={(e) =>
+                  setNewTenantForm({ ...newTenantForm, registrationNumber: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                MOH License # *
+              </label>
+              <input
+                type="text"
+                value={newTenantForm.licenseNumber}
+                onChange={(e) =>
+                  setNewTenantForm({ ...newTenantForm, licenseNumber: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+              />
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Create Initial Account Modal */}
+      <Modal
+        open={createAccountOpen}
+        onClose={() => setCreateAccountOpen(false)}
+        title="Provision Administrator Account"
+        subtitle="Password is hashed via ASP.NET Core Identity and requires change on first login."
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCreateAccountOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                !newAccountForm.fullName.trim() ||
+                !newAccountForm.email.includes('@') ||
+                savingAccount
+              }
+              onClick={handleCreateAccount}
+              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {savingAccount ? 'Creating...' : 'Create Account'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Account Role
+            </label>
+            <select
+              value={newAccountForm.roleName}
+              onChange={(e) => setNewAccountForm({ ...newAccountForm, roleName: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+            >
+              <option value="PharmacyAdmin">PharmacyAdmin</option>
+              <option value="PharmaceuticalAdmin">PharmaceuticalAdmin</option>
+              <option value="SuperAdmin">SuperAdmin</option>
+            </select>
+          </div>
+          {newAccountForm.roleName !== 'SuperAdmin' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Target Tenant Organization *
               </label>
               <select
-                value={editTenantForm.status}
+                value={newAccountForm.tenantId}
                 onChange={(e) =>
-                  setEditTenantForm({
-                    ...editTenantForm,
-                    status: e.target.value as TenantStatus,
-                  })
+                  setNewAccountForm({ ...newAccountForm, tenantId: e.target.value })
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
               >
-                <option value="Active">Active</option>
-                <option value="Suspended">Suspended</option>
-                <option value="Pending Setup">Pending Setup</option>
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.businessName} ({normalizeTenantType(t.businessType)})
+                  </option>
+                ))}
               </select>
             </div>
+          )}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Administrator Full Name *
+            </label>
+            <input
+              type="text"
+              value={newAccountForm.fullName}
+              onChange={(e) => setNewAccountForm({ ...newAccountForm, fullName: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+            />
           </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Work Email *
+            </label>
+            <input
+              type="email"
+              value={newAccountForm.email}
+              onChange={(e) => setNewAccountForm({ ...newAccountForm, email: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Generated Temporary Password
+            </label>
+            <input
+              type="text"
+              value={newAccountForm.temporaryPassword}
+              onChange={(e) =>
+                setNewAccountForm({ ...newAccountForm, temporaryPassword: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={newAccountForm.mustChangePassword}
+              onChange={(e) =>
+                setNewAccountForm({
+                  ...newAccountForm,
+                  mustChangePassword: e.target.checked,
+                })
+              }
+            />
+            Require password change on first login
+          </label>
         </div>
       </Modal>
 
@@ -2583,43 +2722,27 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         open={viewingAccount !== null}
         onClose={() => setViewingAccount(null)}
         title={viewingAccount?.fullName || 'Account Details'}
-        subtitle={viewingAccount ? `${viewingAccount.role} · ${viewingAccount.tenantName}` : ''}
-        maxWidthClass="max-w-lg"
+        subtitle={viewingAccount?.email || ''}
+        maxWidthClass="max-w-md"
       >
         {viewingAccount && (
-          <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">
-                {viewingAccount.email}
-              </span>
-              <StatusLabel label={viewingAccount.status} />
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Organization</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingAccount.tenantName}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Assigned Role</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingAccount.role}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Password Policy</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                  {viewingAccount.requirePasswordChange ? 'Change required on next login' : 'Compliant'}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Last Login</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
-                  {viewingAccount.lastLoginAt}
-                </p>
-              </div>
-            </div>
+          <div className="space-y-3 text-xs">
+            <p>
+              <strong>Roles:</strong> {viewingAccount.roles.join(', ')}
+            </p>
+            <p>
+              <strong>Tenant Scope:</strong>{' '}
+              {viewingAccount.tenantId
+                ? tenantMap[viewingAccount.tenantId]?.businessName || viewingAccount.tenantId
+                : 'Platform Governance'}
+            </p>
+            <p>
+              <strong>Must Change Password:</strong>{' '}
+              {viewingAccount.mustChangePassword ? 'Yes' : 'No'}
+            </p>
+            <p>
+              <strong>Active:</strong> {viewingAccount.isActive ? 'Yes' : 'Deactivated'}
+            </p>
           </div>
         )}
       </Modal>
@@ -2628,9 +2751,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       <Modal
         open={editingAccount !== null}
         onClose={() => setEditingAccount(null)}
-        title={`Edit Administrator Account`}
-        subtitle={editingAccount?.email || ''}
-        maxWidthClass="max-w-lg"
+        title={`Edit Account — ${editingAccount?.email || ''}`}
+        maxWidthClass="max-w-md"
         footer={
           <>
             <button
@@ -2642,25 +2764,23 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </button>
             <button
               type="button"
-              disabled={!editAccountForm.fullName.trim() || !editAccountForm.email.includes('@')}
-              onClick={() => {
+              disabled={savingAccount}
+              onClick={async () => {
                 if (!editingAccount) return;
-                const matchedTenant = state.tenants.find((t) => t.id === editAccountForm.tenantId);
-                updateAccount(editingAccount.id, {
-                  tenantId: editAccountForm.tenantId,
-                  tenantName:
-                    matchedTenant?.businessName ||
-                    (editAccountForm.role === 'Super Admin'
-                      ? "MI'AH ICT Solutions"
-                      : editingAccount.tenantName),
-                  fullName: editAccountForm.fullName.trim(),
-                  email: editAccountForm.email.trim(),
-                  role: editAccountForm.role,
-                  status: editAccountForm.status,
-                  requirePasswordChange: editAccountForm.requirePasswordChange,
-                });
-                showToast(`Updated account for ${editAccountForm.fullName.trim()}.`);
-                setEditingAccount(null);
+                setSavingAccount(true);
+                try {
+                  await identityService.updateUser(editingAccount.id, editAccountForm);
+                  showToast(`Updated account ${editingAccount.email}.`);
+                  setEditingAccount(null);
+                  await loadPlatformData();
+                } catch (err) {
+                  showToast(
+                    err instanceof ApiError ? err.message : 'Unable to update user.',
+                    'error'
+                  );
+                } finally {
+                  setSavingAccount(false);
+                }
               }}
               className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
             >
@@ -2672,7 +2792,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         <div className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Full Name *
+              Full Name
             </label>
             <input
               type="text"
@@ -2681,366 +2801,101 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Work Email *
-            </label>
-            <input
-              type="email"
-              value={editAccountForm.email}
-              onChange={(e) => setEditAccountForm({ ...editAccountForm, email: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Role
-              </label>
-              <select
-                value={editAccountForm.role}
-                onChange={(e) =>
-                  setEditAccountForm({
-                    ...editAccountForm,
-                    role: e.target.value as 'Pharmacy Admin' | 'Pharmaceutical Admin' | 'Super Admin',
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Pharmacy Admin">Pharmacy Admin</option>
-                <option value="Pharmaceutical Admin">Pharmaceutical Admin</option>
-                <option value="Super Admin">Super Admin</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Status
-              </label>
-              <select
-                value={editAccountForm.status}
-                onChange={(e) =>
-                  setEditAccountForm({
-                    ...editAccountForm,
-                    status: e.target.value as AccountStatus,
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="Active">Active</option>
-                <option value="Pending Password Change">Pending Password Change</option>
-                <option value="Locked">Locked</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Tenant Organization
-            </label>
-            <select
-              value={editAccountForm.tenantId}
-              onChange={(e) => setEditAccountForm({ ...editAccountForm, tenantId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            >
-              <option value="platform">MI&apos;AH ICT Solutions (Platform)</option>
-              {state.tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.businessName} ({t.businessType})
-                </option>
-              ))}
-            </select>
-          </div>
           <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
             <input
               type="checkbox"
-              checked={editAccountForm.requirePasswordChange}
+              checked={editAccountForm.isActive}
               onChange={(e) =>
-                setEditAccountForm({
-                  ...editAccountForm,
-                  requirePasswordChange: e.target.checked,
-                })
+                setEditAccountForm({ ...editAccountForm, isActive: e.target.checked })
               }
             />
-            Require password change on next login
+            Account Active
           </label>
         </div>
       </Modal>
 
-      {/* View Document Modal */}
+      {/* Reset Password Modal */}
       <Modal
-        open={viewingFile !== null}
-        onClose={() => setViewingFile(null)}
-        title={viewingFile?.fileName || 'Document Details'}
-        subtitle={viewingFile ? `${viewingFile.category} · ${viewingFile.size}` : ''}
-        maxWidthClass="max-w-lg"
-      >
-        {viewingFile && (
-          <div className="space-y-4 text-xs">
-            <div className="p-4 rounded-xl bg-[#F4F6F9] dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 flex items-center gap-3">
-              <FileText className="h-8 w-8 text-[#396BA4] dark:text-sky-400 shrink-0" />
-              <div>
-                <p className="font-semibold text-slate-900 dark:text-white">{viewingFile.fileName}</p>
-                <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                  Verified platform compliance artifact · {viewingFile.size}
-                </p>
-              </div>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Tenant / Applicant</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingFile.tenantName}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Category</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingFile.category}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Uploaded Date</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
-                  {viewingFile.uploadedAt}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Document ID</p>
-                <p className="font-mono font-medium text-[#1E396A] dark:text-sky-300 mt-0.5">
-                  {viewingFile.id}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Edit Document Modal */}
-      <Modal
-        open={editingFile !== null}
-        onClose={() => setEditingFile(null)}
-        title="Edit Platform Document Metadata"
-        maxWidthClass="max-w-lg"
+        open={resetTargetAccount !== null}
+        onClose={() => setResetTargetAccount(null)}
+        title={`Reset Password — ${resetTargetAccount?.email || ''}`}
+        maxWidthClass="max-w-md"
         footer={
           <>
             <button
               type="button"
-              onClick={() => setEditingFile(null)}
+              onClick={() => setResetTargetAccount(null)}
               className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={!editFileForm.fileName.trim()}
-              onClick={() => {
-                if (!editingFile) return;
-                updatePlatformFile(editingFile.id, {
-                  fileName: editFileForm.fileName.trim(),
-                  category: editFileForm.category,
-                  tenantName: editFileForm.tenantName.trim(),
-                  size: editFileForm.size.trim(),
-                });
-                showToast(`Updated document metadata for ${editFileForm.fileName.trim()}.`);
-                setEditingFile(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#1E396A] text-white text-xs font-semibold disabled:opacity-40"
+              disabled={savingAccount}
+              onClick={handleResetPassword}
+              className="px-4 py-2 rounded-lg bg-[#F05D21] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Save Changes
+              Issue Temporary Password
             </button>
           </>
         }
       >
-        <div className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Document Name *
-            </label>
-            <input
-              type="text"
-              value={editFileForm.fileName}
-              onChange={(e) => setEditFileForm({ ...editFileForm, fileName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Category
-              </label>
-              <select
-                value={editFileForm.category}
-                onChange={(e) =>
-                  setEditFileForm({
-                    ...editFileForm,
-                    category: e.target.value as PlatformFileRecord['category'],
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              >
-                <option value="License">License</option>
-                <option value="Registration">Registration</option>
-                <option value="Lab Report Template">Lab Report Template</option>
-                <option value="Export">Export</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                File Size
-              </label>
-              <input
-                type="text"
-                value={editFileForm.size}
-                onChange={(e) => setEditFileForm({ ...editFileForm, size: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Tenant / Applicant
-            </label>
-            <input
-              type="text"
-              value={editFileForm.tenantName}
-              onChange={(e) => setEditFileForm({ ...editFileForm, tenantName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
-            />
-          </div>
+        <div className="space-y-3 text-xs">
+          <label className="block font-semibold text-slate-700 dark:text-slate-300">
+            Temporary Password (First-login change enforced)
+          </label>
+          <input
+            type="text"
+            value={resetTempPassword}
+            onChange={(e) => setResetTempPassword(e.target.value)}
+            className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628] dark:text-white"
+          />
         </div>
       </Modal>
 
-      {/* View Audit Event Details Modal */}
+      {/* View Audit Entry Modal */}
       <Modal
         open={viewingAudit !== null}
         onClose={() => setViewingAudit(null)}
-        title="Audit Event Inspection"
-        subtitle={viewingAudit ? `${viewingAudit.action} · ${viewingAudit.timestamp}` : ''}
+        title="Audit Trail Entry"
+        subtitle={viewingAudit ? `${viewingAudit.module} · ${viewingAudit.action}` : ''}
         maxWidthClass="max-w-lg"
       >
         {viewingAudit && (
-          <div className="space-y-4 text-xs">
-            <div className="p-3 rounded-lg bg-slate-100 dark:bg-[#0D1628] border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-              <span className="font-mono font-bold text-[#1E396A] dark:text-sky-300">
-                {viewingAudit.action}
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                <Lock className="h-3 w-3" />
-                Immutable Compliance Log
-              </span>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Actor</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingAudit.actor}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Actor Role</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {viewingAudit.actorRole}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Resource</p>
-                <p className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                  {viewingAudit.resource} ({viewingAudit.resourceId})
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Timestamp</p>
-                <p className="font-mono font-medium text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
-                  {viewingAudit.timestamp}
-                </p>
-              </div>
-            </div>
-            <div>
-              <p className="text-slate-500 dark:text-slate-400">Description</p>
-              <p className="mt-1 p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] text-slate-700 dark:text-slate-200 leading-relaxed">
-                {viewingAudit.description}
-              </p>
-            </div>
+          <div className="space-y-2.5 text-xs">
+            <p>
+              <strong>Timestamp:</strong> {viewingAudit.timestampUtc}
+            </p>
+            <p>
+              <strong>Actor:</strong> {viewingAudit.actorEmail} ({viewingAudit.actorRole})
+            </p>
+            <p>
+              <strong>Resource:</strong> {viewingAudit.resource} ({viewingAudit.resourceId})
+            </p>
+            <p>
+              <strong>Description:</strong> {viewingAudit.description}
+            </p>
           </div>
         )}
       </Modal>
 
-      {/* Delete / Archive Confirmation Modals */}
-      <DeleteConfirmModal
-        open={deleteTargetApp !== null}
-        onClose={() => setDeleteTargetApp(null)}
-        title="Archive & Delete Application"
-        recordType="Tenant Application"
-        recordLabel={
-          deleteTargetApp
-            ? `${deleteTargetApp.refNumber} · ${deleteTargetApp.businessName}`
-            : ''
-        }
-        isSoftDelete
-        warningMessage="Regulatory onboarding applications are archived for compliance before being removed from the active review queue."
-        onConfirm={() => {
-          if (!deleteTargetApp) return;
-          const res = deleteApplication(deleteTargetApp.id);
-          showToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetApp(null);
-        }}
-      />
-
-      <DeleteConfirmModal
-        open={deleteTargetTenant !== null}
-        onClose={() => setDeleteTargetTenant(null)}
-        title="Archive & Delete Tenant Organization"
-        recordType="Tenant Organization"
-        recordLabel={
-          deleteTargetTenant
-            ? `${deleteTargetTenant.code} · ${deleteTargetTenant.businessName}`
-            : ''
-        }
-        isSoftDelete
-        warningMessage="Archiving this tenant removes it from active platform operations, archives linked tenant administrator accounts, and writes an immutable audit log entry."
-        onConfirm={() => {
-          if (!deleteTargetTenant) return;
-          const res = deleteTenant(deleteTargetTenant.id);
-          showToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetTenant(null);
-        }}
-      />
-
-      <DeleteConfirmModal
-        open={deleteTargetAccount !== null}
-        onClose={() => setDeleteTargetAccount(null)}
-        title="Delete Administrator Account"
-        recordType="Administrator Account"
-        recordLabel={
-          deleteTargetAccount
-            ? `${deleteTargetAccount.fullName} (${deleteTargetAccount.email})`
-            : ''
-        }
-        warningMessage="This will revoke access and remove the administrator account from the platform. Protected primary Super Admin accounts cannot be deleted."
-        onConfirm={() => {
-          if (!deleteTargetAccount) return;
-          const res = deleteAccount(deleteTargetAccount.id);
-          showToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetAccount(null);
-        }}
-      />
-
       <DeleteConfirmModal
         open={deleteTargetFile !== null}
         onClose={() => setDeleteTargetFile(null)}
-        title="Archive & Delete Platform Document"
-        recordType="Platform Document"
-        recordLabel={
-          deleteTargetFile
-            ? `${deleteTargetFile.fileName} (${deleteTargetFile.tenantName})`
-            : ''
-        }
-        isSoftDelete
-        warningMessage="Compliance documents are archived in the audit snapshot log before removal from the active file repository."
-        onConfirm={() => {
+        title="Delete Platform File"
+        recordType="Stored Document"
+        recordLabel={deleteTargetFile?.originalFileName || ''}
+        warningMessage="This permanently removes the uploaded document from FileManagement."
+        onConfirm={async () => {
           if (!deleteTargetFile) return;
-          const res = deletePlatformFile(deleteTargetFile.id);
-          showToast(res.message, res.ok ? 'success' : 'error');
-          setDeleteTargetFile(null);
+          try {
+            await filesService.delete(deleteTargetFile.id);
+            showToast(`Deleted file ${deleteTargetFile.originalFileName}.`);
+            setDeleteTargetFile(null);
+            await loadPlatformData();
+          } catch (err) {
+            showToast(err instanceof ApiError ? err.message : 'Unable to delete file.', 'error');
+          }
         }}
       />
     </DashboardShell>

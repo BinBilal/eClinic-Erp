@@ -35,9 +35,9 @@ export const GreetingHeader: React.FC<{
           onChange={(e) => onDateRangeChange(e.target.value)}
           className="bg-transparent focus:outline-none cursor-pointer dark:text-slate-200"
         >
-          <option value="Nov 19 – Nov 26, 2026">Nov 19 – Nov 26, 2026</option>
-          <option value="Nov 01 – Nov 26, 2026">Nov 01 – Nov 26, 2026</option>
-          <option value="Q4 2026 (Oct – Nov)">Q4 2026 (Oct – Nov)</option>
+          <option value="Last 7 Days">Last 7 Days</option>
+          <option value="Current Month">Current Month</option>
+          <option value="Year to Date">Year to Date</option>
         </select>
       </div>
 

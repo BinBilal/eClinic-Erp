@@ -1,121 +1,229 @@
-import React, { useMemo, useState } from 'react';
-import { Edit3, Eye, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { DataTable, ColumnDef } from '../ui/DataTable';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, Plus, SlidersHorizontal, Trash2, Edit3 } from 'lucide-react';
+import { ApiError } from '../../core/api/apiClient';
+import { inventoryService, productsService } from '../../core/api/services';
+import type {
+  InventoryBatchDto,
+  ProductDto,
+  ProductStockSummaryDto,
+  StockMovementDto,
+} from '../../core/api/services/types';
+import { useAuth } from '../../core/auth/AuthContext';
+import { PERMISSIONS } from '../../core/permissions/permissions';
+import { TenantScope } from '../../types/erp';
+import { ErrorRetryPanel, LoadingPanel } from '../ui/AsyncState';
+import { ColumnDef, DataTable } from '../ui/DataTable';
 import { DeleteConfirmModal } from '../ui/DeleteConfirmModal';
 import { Modal } from '../ui/Modal';
 import { StatusLabel } from '../ui/StatusLabel';
-import { getBatchStatus, useDemoStore } from '../../store/demoStore';
-import { BatchRecord, ProductRecord, StockMovementRecord, TenantScope } from '../../types/erp';
 
 interface ScopeProps {
   tenantScope: TenantScope;
   onToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
+function normalizeExpiryStatusLabel(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (s === 'nearexpiry' || s === 'near expiry' || s === 'expiringsoon') return 'Near Expiry';
+  if (s === 'expired') return 'Expired';
+  if (s === 'valid' || s === 'ok' || s === 'active') return 'Valid';
+  return raw;
+}
+
 export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => {
-  const { state, addProduct, updateProduct, deleteProduct } = useDemoStore();
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.PRODUCTS_MANAGE);
+
+  const [products, setProducts] = useState<ProductDto[]>([]);
+  const [stockMap, setStockMap] = useState<Record<string, ProductStockSummaryDto>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [formModalOpen, setFormModalOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
-  const [viewProduct, setViewProduct] = useState<ProductRecord | null>(null);
-  const [deletingProduct, setDeletingProduct] = useState<ProductRecord | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<ProductDto | null>(null);
+  const [viewProduct, setViewProduct] = useState<ProductDto | null>(null);
+  const [viewBatches, setViewBatches] = useState<InventoryBatchDto[]>([]);
+  const [viewBatchesLoading, setViewBatchesLoading] = useState(false);
+  const [deletingProduct, setDeletingProduct] = useState<ProductDto | null>(null);
 
-  const scopedProducts = useMemo(
-    () => state.products.filter((p) => p.tenantScope === tenantScope),
-    [state.products, tenantScope]
-  );
+  const loadProducts = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [prodPage, stockList] = await Promise.all([
+        productsService.list({ page: 1, pageSize: 200 }),
+        inventoryService.getStockSummary().catch(() => [] as ProductStockSummaryDto[]),
+      ]);
+      setProducts(prodPage.items);
+      const map: Record<string, ProductStockSummaryDto> = {};
+      stockList.forEach((s) => {
+        map[s.productId] = s;
+      });
+      setStockMap(map);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load product catalog.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProducts();
+  }, [loadProducts]);
 
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(scopedProducts.map((p) => p.category)))],
-    [scopedProducts]
+    () => ['All', ...Array.from(new Set(products.map((p) => p.category).filter(Boolean)))],
+    [products]
   );
 
   const filtered = useMemo(
-    () =>
-      scopedProducts.filter(
-        (p) => categoryFilter === 'All' || p.category === categoryFilter
-      ),
-    [scopedProducts, categoryFilter]
+    () => products.filter((p) => categoryFilter === 'All' || p.category === categoryFilter),
+    [products, categoryFilter]
   );
 
   const [form, setForm] = useState({
     sku: '',
+    barcode: '',
     name: '',
     genericName: '',
     category: tenantScope === 'pharmacy' ? 'Antibiotics' : 'IV Fluids',
     manufacturer: '',
+    dosageForm: tenantScope === 'pharmacy' ? 'Tablet' : 'Solution',
     unit: tenantScope === 'pharmacy' ? 'Box' : 'Carton',
     costPrice: '',
     sellPrice: '',
-    minStock: '20',
-    stockQty: '0',
-    description: '',
+    minimumStock: '20',
+    requiresPrescription: false,
+    isActive: true,
+    openingBatchNumber: '',
+    openingExpiryDate: '',
+    openingQty: '',
   });
 
   const openAdd = () => {
     setEditingProduct(null);
     setForm({
-      sku: `${tenantScope === 'pharmacy' ? 'MED' : 'PM'}-${Math.floor(1100 + Math.random() * 8800)}`,
+      sku: '',
+      barcode: '',
       name: '',
       genericName: '',
       category: tenantScope === 'pharmacy' ? 'Antibiotics' : 'IV Fluids',
       manufacturer: '',
+      dosageForm: tenantScope === 'pharmacy' ? 'Tablet' : 'Solution',
       unit: tenantScope === 'pharmacy' ? 'Box' : 'Carton',
       costPrice: '',
       sellPrice: '',
-      minStock: '20',
-      stockQty: '50',
-      description: '',
+      minimumStock: '20',
+      requiresPrescription: false,
+      isActive: true,
+      openingBatchNumber: '',
+      openingExpiryDate: '',
+      openingQty: '',
     });
     setFormModalOpen(true);
   };
 
-  const openEdit = (p: ProductRecord) => {
+  const openEdit = (p: ProductDto) => {
     setEditingProduct(p);
     setForm({
       sku: p.sku,
+      barcode: p.barcode || '',
       name: p.name,
       genericName: p.genericName,
       category: p.category,
       manufacturer: p.manufacturer,
+      dosageForm: p.dosageForm,
       unit: p.unit,
       costPrice: String(p.costPrice),
       sellPrice: String(p.sellPrice),
-      minStock: String(p.minStock),
-      stockQty: String(p.stockQty),
-      description: p.description,
+      minimumStock: String(p.minimumStock),
+      requiresPrescription: p.requiresPrescription,
+      isActive: p.isActive,
+      openingBatchNumber: '',
+      openingExpiryDate: '',
+      openingQty: '',
     });
     setFormModalOpen(true);
   };
 
-  const handleSave = () => {
-    if (!form.name.trim() || !form.sku.trim()) return;
-    const payload = {
-      sku: form.sku.trim(),
-      name: form.name.trim(),
-      genericName: form.genericName.trim() || form.name.trim(),
-      category: form.category.trim() || 'General',
-      manufacturer: form.manufacturer.trim() || 'Standard Pharma',
-      unit: form.unit.trim() || 'Unit',
-      costPrice: Number(form.costPrice) || 0,
-      sellPrice: Number(form.sellPrice) || 0,
-      minStock: Number(form.minStock) || 10,
-      stockQty: Number(form.stockQty) || 0,
-      description: form.description.trim(),
-      tenantScope,
-    };
-
-    if (editingProduct) {
-      updateProduct(editingProduct.id, payload);
-      onToast(`Updated product ${payload.name}.`);
-    } else {
-      addProduct(payload);
-      onToast(`Added product ${payload.name} to catalog.`);
+  const openView = async (p: ProductDto) => {
+    setViewProduct(p);
+    setViewBatches([]);
+    setViewBatchesLoading(true);
+    try {
+      const batchesPage = await inventoryService.getBatches({ productId: p.id, pageSize: 50 });
+      setViewBatches(batchesPage.items);
+    } catch {
+      setViewBatches([]);
+    } finally {
+      setViewBatchesLoading(false);
     }
-    setFormModalOpen(false);
   };
 
-  const columns: ColumnDef<ProductRecord>[] = [
+  const handleSave = async () => {
+    if (!form.name.trim() || !form.sku.trim()) return;
+    setSaving(true);
+    try {
+      if (editingProduct) {
+        await productsService.update(editingProduct.id, {
+          barcode: form.barcode.trim() || null,
+          name: form.name.trim(),
+          genericName: form.genericName.trim() || form.name.trim(),
+          category: form.category.trim() || 'General',
+          manufacturer: form.manufacturer.trim() || 'Standard Pharma',
+          dosageForm: form.dosageForm.trim() || 'Unit',
+          unit: form.unit.trim() || 'Unit',
+          costPrice: Number(form.costPrice) || 0,
+          sellPrice: Number(form.sellPrice) || 0,
+          minimumStock: Number(form.minimumStock) || 0,
+          requiresPrescription: form.requiresPrescription,
+          isActive: form.isActive,
+        });
+        onToast(`Updated product ${form.name.trim()}.`);
+      } else {
+        const created = await productsService.create({
+          sku: form.sku.trim(),
+          barcode: form.barcode.trim() || null,
+          name: form.name.trim(),
+          genericName: form.genericName.trim() || form.name.trim(),
+          category: form.category.trim() || 'General',
+          manufacturer: form.manufacturer.trim() || 'Standard Pharma',
+          dosageForm: form.dosageForm.trim() || 'Unit',
+          unit: form.unit.trim() || 'Unit',
+          costPrice: Number(form.costPrice) || 0,
+          sellPrice: Number(form.sellPrice) || 0,
+          minimumStock: Number(form.minimumStock) || 0,
+          requiresPrescription: form.requiresPrescription,
+        });
+
+        const openingQty = Number(form.openingQty) || 0;
+        if (openingQty > 0 && form.openingBatchNumber.trim() && form.openingExpiryDate) {
+          await inventoryService.addBatch({
+            productId: created.id,
+            productName: created.name,
+            batchNumber: form.openingBatchNumber.trim(),
+            expiryDate: form.openingExpiryDate,
+            quantity: openingQty,
+            minimumStockLevel: created.minimumStock,
+            unitCost: created.costPrice,
+            warehouseLocation: tenantScope === 'pharmacy' ? 'Main Shelf' : 'Main Warehouse',
+            referenceNumber: `OPEN-${created.sku}`,
+          });
+        }
+        onToast(`Created product ${created.name}.`);
+      }
+      setFormModalOpen(false);
+      await loadProducts();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Failed to save product.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: ColumnDef<ProductDto>[] = [
     {
       key: 'sku',
       header: 'SKU',
@@ -140,7 +248,9 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
     {
       key: 'cat',
       header: 'Category',
-      render: (p) => <span className="text-xs text-slate-700 dark:text-slate-300">{p.category}</span>,
+      render: (p) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">{p.category}</span>
+      ),
     },
     {
       key: 'cost',
@@ -166,32 +276,31 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
       key: 'stock',
       header: 'Available Stock',
       align: 'right',
-      render: (p) => (
-        <span
-          className={`text-xs font-semibold tabular-nums ${
-            p.stockQty <= p.minStock
-              ? 'text-[#D97706] dark:text-amber-400'
-              : 'text-slate-800 dark:text-slate-200'
-          }`}
-        >
-          {p.stockQty} {p.unit}
-        </span>
-      ),
+      render: (p) => {
+        const stock = stockMap[p.id]?.availableNonExpiredQuantity ?? 0;
+        const low = stockMap[p.id]?.isLowStock ?? stock <= p.minimumStock;
+        return (
+          <span
+            className={`text-xs font-semibold tabular-nums ${
+              low
+                ? 'text-[#D97706] dark:text-amber-400'
+                : 'text-slate-800 dark:text-slate-200'
+            }`}
+          >
+            {stock} {p.unit}
+          </span>
+        );
+      },
     },
     {
       key: 'status',
       header: 'Availability',
-      render: (p) => (
-        <StatusLabel
-          label={
-            p.stockQty === 0
-              ? 'Out of Stock'
-              : p.stockQty <= p.minStock
-              ? 'Low Stock'
-              : 'Active'
-          }
-        />
-      ),
+      render: (p) => {
+        if (!p.isActive) return <StatusLabel label="Deactivated" />;
+        const stock = stockMap[p.id]?.availableNonExpiredQuantity ?? 0;
+        const low = stockMap[p.id]?.isLowStock ?? stock <= p.minimumStock;
+        return <StatusLabel label={stock === 0 ? 'Out of Stock' : low ? 'Low Stock' : 'Active'} />;
+      },
     },
     {
       key: 'actions',
@@ -201,32 +310,39 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
         <div className="inline-flex items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={() => setViewProduct(p)}
+            onClick={() => void openView(p)}
             className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
             title="View details"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => openEdit(p)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit product"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingProduct(p)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete product"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => openEdit(p)}
+                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                title="Edit product"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingProduct(p)}
+                className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+                title="Archive product"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       ),
     },
   ];
+
+  if (loading) return <LoadingPanel message="Loading product catalog from database..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadProducts()} />;
 
   return (
     <div className="space-y-4">
@@ -236,14 +352,16 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
             ? 'Manage pharmacy medicine catalog, categories, retail pricing, and minimum reorder levels.'
             : 'Manage wholesale pharmaceutical catalog, carton/tray pricing, and bulk reorder levels.'}
         </p>
-        <button
-          type="button"
-          onClick={openAdd}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          Add Product
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openAdd}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            Add Product
+          </button>
+        )}
       </div>
 
       <DataTable
@@ -257,6 +375,7 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
           p.genericName.toLowerCase().includes(q) ||
           p.manufacturer.toLowerCase().includes(q)
         }
+        emptyMessage="No products have been added yet."
         toolbarExtra={
           <select
             value={categoryFilter}
@@ -288,32 +407,38 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
             </button>
             <button
               type="button"
-              disabled={!form.name.trim()}
-              onClick={handleSave}
+              disabled={saving || !form.name.trim() || !form.sku.trim()}
+              onClick={() => void handleSave()}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              {editingProduct ? 'Save Changes' : 'Create Product'}
+              {saving ? 'Saving...' : editingProduct ? 'Save Changes' : 'Create Product'}
             </button>
           </>
         }
       >
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">SKU *</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              SKU *
+            </label>
             <input
               type="text"
+              disabled={Boolean(editingProduct)}
               value={form.sku}
               onChange={(e) => setForm({ ...form, sku: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+              placeholder="e.g. MED-1001"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg font-mono disabled:opacity-60"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Category *</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Category *
+            </label>
             <input
               type="text"
               value={form.category}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div className="sm:col-span-2">
@@ -325,53 +450,63 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="e.g. Ciprofloxacin 500mg Tablets (Box 100)"
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Generic Name</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Generic Name
+            </label>
             <input
               type="text"
               value={form.genericName}
               onChange={(e) => setForm({ ...form, genericName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Manufacturer</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Manufacturer
+            </label>
             <input
               type="text"
               value={form.manufacturer}
               onChange={(e) => setForm({ ...form, manufacturer: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Unit</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Dosage Form
+            </label>
+            <input
+              type="text"
+              value={form.dosageForm}
+              onChange={(e) => setForm({ ...form, dosageForm: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Unit
+            </label>
             <input
               type="text"
               value={form.unit}
               onChange={(e) => setForm({ ...form, unit: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Min Stock Alert</label>
-            <input
-              type="number"
-              value={form.minStock}
-              onChange={(e) => setForm({ ...form, minStock: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cost Price ($)</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Cost Price ($)
+            </label>
             <input
               type="number"
               step="0.01"
               value={form.costPrice}
               onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
             />
           </div>
           <div>
@@ -383,31 +518,81 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
               step="0.01"
               value={form.sellPrice}
               onChange={(e) => setForm({ ...form, sellPrice: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
             />
           </div>
-          {!editingProduct && (
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Opening Stock Quantity
-              </label>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Min Stock Alert
+            </label>
+            <input
+              type="number"
+              value={form.minimumStock}
+              onChange={(e) => setForm({ ...form, minimumStock: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Barcode
+            </label>
+            <input
+              type="text"
+              value={form.barcode}
+              onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+            />
+          </div>
+          <div className="sm:col-span-2 flex flex-wrap gap-5 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
               <input
-                type="number"
-                value={form.stockQty}
-                onChange={(e) => setForm({ ...form, stockQty: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+                type="checkbox"
+                checked={form.requiresPrescription}
+                onChange={(e) => setForm({ ...form, requiresPrescription: e.target.checked })}
               />
+              Requires Prescription
+            </label>
+            {editingProduct && (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.isActive}
+                  onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
+                />
+                Product Active
+              </label>
+            )}
+          </div>
+
+          {!editingProduct && (
+            <div className="sm:col-span-2 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <p className="text-xs font-semibold text-[#1E396A] dark:text-sky-300">
+                Optional Opening Stock Batch
+              </p>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={form.openingBatchNumber}
+                  onChange={(e) => setForm({ ...form, openingBatchNumber: e.target.value })}
+                  placeholder="Batch #"
+                  className="px-3 py-2 text-xs bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+                />
+                <input
+                  type="date"
+                  value={form.openingExpiryDate}
+                  onChange={(e) => setForm({ ...form, openingExpiryDate: e.target.value })}
+                  className="px-3 py-2 text-xs bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+                <input
+                  type="number"
+                  value={form.openingQty}
+                  onChange={(e) => setForm({ ...form, openingQty: e.target.value })}
+                  placeholder="Opening Qty"
+                  className="px-3 py-2 text-xs bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+                />
+              </div>
             </div>
           )}
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Description</label>
-            <textarea
-              rows={2}
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
         </div>
       </Modal>
 
@@ -423,142 +608,237 @@ export const ProductsView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => 
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Generic Name</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{viewProduct.genericName}</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {viewProduct.genericName}
+                </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Manufacturer</p>
-                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{viewProduct.manufacturer}</p>
+                <p className="text-slate-500 dark:text-slate-400">Manufacturer / Dosage Form</p>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {viewProduct.manufacturer} · {viewProduct.dosageForm}
+                </p>
               </div>
               <div>
                 <p className="text-slate-500 dark:text-slate-400">Cost / Selling Price</p>
                 <p className="font-semibold text-[#1E396A] dark:text-sky-300 tabular-nums mt-0.5">
-                  ${viewProduct.costPrice.toFixed(2)} / ${viewProduct.sellPrice.toFixed(2)} per {viewProduct.unit}
+                  ${viewProduct.costPrice.toFixed(2)} / ${viewProduct.sellPrice.toFixed(2)} per{' '}
+                  {viewProduct.unit}
                 </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Current Stock / Min Level</p>
+                <p className="text-slate-500 dark:text-slate-400">Available Stock / Min Level</p>
                 <p className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                  {viewProduct.stockQty} {viewProduct.unit} (Min: {viewProduct.minStock})
+                  {stockMap[viewProduct.id]?.availableNonExpiredQuantity ?? 0} {viewProduct.unit} (Min:{' '}
+                  {viewProduct.minimumStock})
                 </p>
               </div>
             </div>
+
             <div>
-              <p className="text-slate-500 dark:text-slate-400">Clinical / Catalog Notes</p>
-              <p className="mt-1 p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] text-slate-700 dark:text-slate-300">
-                {viewProduct.description || 'No additional description.'}
-              </p>
-            </div>
-            <div>
-              <p className="text-slate-500 dark:text-slate-400 mb-2">Active Batches</p>
-              <div className="space-y-1.5">
-                {state.batches
-                  .filter((b) => b.productId === viewProduct.id)
-                  .map((b) => (
+              <p className="text-slate-500 dark:text-slate-400 mb-2">Inventory Batches</p>
+              {viewBatchesLoading ? (
+                <p className="text-slate-400 py-2">Loading batches...</p>
+              ) : viewBatches.length === 0 ? (
+                <p className="text-slate-400 py-2">No inventory batches recorded yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {viewBatches.map((b) => (
                     <div
                       key={b.id}
-                      className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between"
+                      className="p-2.5 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628] border border-transparent dark:border-slate-800 flex items-center justify-between gap-2"
                     >
-                      <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">{b.batchNumber}</span>
-                      <span className="tabular-nums dark:text-slate-200">Qty: {b.qty}</span>
+                      <span className="font-mono font-semibold text-[#1E396A] dark:text-sky-300">
+                        {b.batchNumber}
+                      </span>
+                      <span className="tabular-nums dark:text-slate-200">
+                        Qty: {b.quantityOnHand}
+                      </span>
                       <span className="tabular-nums dark:text-slate-300">Exp: {b.expiryDate}</span>
-                      <StatusLabel label={getBatchStatus(b.expiryDate)} />
+                      <StatusLabel label={normalizeExpiryStatusLabel(b.expiryStatus)} />
                     </div>
                   ))}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         )}
       </Modal>
+
       <DeleteConfirmModal
         open={deletingProduct !== null}
         onClose={() => setDeletingProduct(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deletingProduct) return;
-          const res = deleteProduct(deletingProduct.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
+          try {
+            await productsService.archive(deletingProduct.id);
+            onToast(`Archived product ${deletingProduct.name}.`);
+            await loadProducts();
+          } catch (err) {
+            onToast(
+              err instanceof ApiError ? err.message : 'Unable to archive product.',
+              'error'
+            );
+          }
         }}
+        isSoftDelete
         recordType="product"
         recordLabel={deletingProduct ? `${deletingProduct.sku} — ${deletingProduct.name}` : ''}
-        warningMessage="Deleting this product will remove it from active catalog and clean up any linked batch records while keeping an audit log."
+        warningMessage="Archiving this product marks it inactive in the catalog while preserving historical sales and inventory records."
       />
     </div>
   );
 };
 
 export const InventoryView: React.FC<ScopeProps> = ({ tenantScope, onToast }) => {
-  const {
-    state,
-    adjustStock,
-    updateProduct,
-    deleteProduct,
-    updateStockMovement,
-    deleteStockMovement,
-  } = useDemoStore();
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.INVENTORY_MANAGE);
+
   const [tab, setTab] = useState<'stock' | 'low' | 'movements'>('stock');
-  const [adjustModal, setAdjustModal] = useState<ProductRecord | null>(null);
+  const [products, setProducts] = useState<ProductDto[]>([]);
+  const [stockList, setStockList] = useState<ProductStockSummaryDto[]>([]);
+  const [batches, setBatches] = useState<InventoryBatchDto[]>([]);
+  const [movements, setMovements] = useState<StockMovementDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Adjust stock modal
+  const [adjustProduct, setAdjustProduct] = useState<ProductStockSummaryDto | null>(null);
+  const [adjustBatchId, setAdjustBatchId] = useState('');
   const [qtyDelta, setQtyDelta] = useState('0');
   const [adjustNote, setAdjustNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  // Inventory stock View/Edit/Delete states
-  const [viewStockProd, setViewStockProd] = useState<ProductRecord | null>(null);
-  const [editStockProd, setEditStockProd] = useState<ProductRecord | null>(null);
-  const [stockEditForm, setStockEditForm] = useState({
-    stockQty: '0',
-    minStock: '0',
-    costPrice: '0',
-    sellPrice: '0',
+  // Add batch modal
+  const [addBatchOpen, setAddBatchOpen] = useState(false);
+  const [batchForm, setBatchForm] = useState({
+    productId: '',
+    batchNumber: '',
+    expiryDate: '',
+    quantity: '',
+    unitCost: '',
+    warehouseLocation: tenantScope === 'pharmacy' ? 'Main Shelf' : 'Zone A',
   });
-  const [deleteStockProd, setDeleteStockProd] = useState<ProductRecord | null>(null);
 
-  // Stock Movement View/Edit/Delete states
-  const [viewMovement, setViewMovement] = useState<StockMovementRecord | null>(null);
-  const [editMovement, setEditMovement] = useState<StockMovementRecord | null>(null);
-  const [movEditForm, setMovEditForm] = useState({
-    type: 'Adjustment' as StockMovementRecord['type'],
-    qtyChange: '0',
-    reference: '',
-    date: '',
-    note: '',
-  });
-  const [deleteMovementTarget, setDeleteMovementTarget] = useState<StockMovementRecord | null>(null);
+  // Detail modals
+  const [viewStockProd, setViewStockProd] = useState<ProductStockSummaryDto | null>(null);
+  const [viewMovement, setViewMovement] = useState<StockMovementDto | null>(null);
 
-  const scopedProducts = useMemo(
-    () => state.products.filter((p) => p.tenantScope === tenantScope),
-    [state.products, tenantScope]
+  const loadInventory = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [prodPage, summary, batchPage, movPage] = await Promise.all([
+        productsService.list({ page: 1, pageSize: 200 }),
+        inventoryService.getStockSummary(),
+        inventoryService.getBatches({ page: 1, pageSize: 200 }),
+        inventoryService.getMovements({ page: 1, pageSize: 100 }),
+      ]);
+      setProducts(prodPage.items);
+      setStockList(summary);
+      setBatches(batchPage.items);
+      setMovements(movPage.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load inventory records.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInventory();
+  }, [loadInventory]);
+
+  const productById = useMemo(() => {
+    const map: Record<string, ProductDto> = {};
+    products.forEach((p) => {
+      map[p.id] = p;
+    });
+    return map;
+  }, [products]);
+
+  const lowStockList = useMemo(
+    () => stockList.filter((s) => s.isLowStock || s.availableNonExpiredQuantity <= s.minimumStockLevel),
+    [stockList]
   );
 
-  const lowStockProducts = useMemo(
-    () => scopedProducts.filter((p) => p.stockQty <= p.minStock),
-    [scopedProducts]
-  );
+  const openAdjustFor = (s: ProductStockSummaryDto) => {
+    const prodBatches = batches.filter((b) => b.productId === s.productId);
+    setAdjustProduct(s);
+    setAdjustBatchId(prodBatches[0]?.id || '');
+    setQtyDelta('0');
+    setAdjustNote('');
+  };
 
-  const scopedMovements = useMemo(
-    () => state.stockMovements.filter((m) => m.tenantScope === tenantScope),
-    [state.stockMovements, tenantScope]
-  );
+  const handleAdjust = async () => {
+    if (!adjustBatchId || !Number(qtyDelta) || !adjustNote.trim()) return;
+    setSubmitting(true);
+    try {
+      await inventoryService.adjustStock({
+        batchId: adjustBatchId,
+        quantityDelta: Number(qtyDelta),
+        reason: adjustNote.trim(),
+      });
+      onToast(`Adjusted batch stock by ${qtyDelta}.`);
+      setAdjustProduct(null);
+      await loadInventory();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Stock adjustment failed.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-  const stockColumns: ColumnDef<ProductRecord>[] = [
+  const handleAddBatch = async () => {
+    const prod = productById[batchForm.productId];
+    if (!prod || !batchForm.batchNumber.trim() || !batchForm.expiryDate || !(Number(batchForm.quantity) > 0)) {
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await inventoryService.addBatch({
+        productId: prod.id,
+        productName: prod.name,
+        batchNumber: batchForm.batchNumber.trim(),
+        expiryDate: batchForm.expiryDate,
+        quantity: Number(batchForm.quantity),
+        minimumStockLevel: prod.minimumStock,
+        unitCost: Number(batchForm.unitCost) || prod.costPrice,
+        warehouseLocation: batchForm.warehouseLocation.trim() || null,
+      });
+      onToast(`Added batch ${batchForm.batchNumber.trim()} for ${prod.name}.`);
+      setAddBatchOpen(false);
+      await loadInventory();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to add batch.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const stockColumns: ColumnDef<ProductStockSummaryDto>[] = [
     {
       key: 'sku',
       header: 'SKU',
-      render: (p) => (
+      render: (s) => (
         <span className="font-mono text-xs font-semibold text-[#1E396A] dark:text-sky-300">
-          {p.sku}
+          {productById[s.productId]?.sku || '—'}
         </span>
       ),
     },
     {
       key: 'name',
       header: 'Product Name',
-      render: (p) => <span className="font-semibold text-slate-900 dark:text-white">{p.name}</span>,
+      render: (s) => (
+        <span className="font-semibold text-slate-900 dark:text-white">{s.productName}</span>
+      ),
     },
     {
       key: 'qty',
-      header: 'Current Stock',
+      header: 'Available Stock',
       align: 'right',
-      render: (p) => (
+      render: (s) => (
         <span className="font-semibold tabular-nums dark:text-slate-200">
-          {p.stockQty} {p.unit}
+          {s.availableNonExpiredQuantity} {productById[s.productId]?.unit || 'Units'}
         </span>
       ),
     },
@@ -566,28 +846,33 @@ export const InventoryView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       key: 'min',
       header: 'Reorder Level',
       align: 'right',
-      render: (p) => (
+      render: (s) => (
         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
-          {p.minStock} {p.unit}
+          {s.minimumStockLevel}
         </span>
       ),
     },
     {
-      key: 'val',
-      header: 'Stock Value (Cost)',
-      align: 'right',
-      render: (p) => (
-        <span className="text-xs font-medium tabular-nums text-[#1E396A] dark:text-sky-300">
-          ${(p.stockQty * p.costPrice).toFixed(2)}
+      key: 'expiry',
+      header: 'Nearest Expiry',
+      render: (s) => (
+        <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
+          {s.nearestExpiryDate || '—'}
         </span>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      render: (p) => (
+      render: (s) => (
         <StatusLabel
-          label={p.stockQty === 0 ? 'Out of Stock' : p.stockQty <= p.minStock ? 'Low Stock' : 'Active'}
+          label={
+            s.availableNonExpiredQuantity === 0
+              ? 'Out of Stock'
+              : s.isLowStock
+              ? 'Low Stock'
+              : 'Active'
+          }
         />
       ),
     },
@@ -595,571 +880,482 @@ export const InventoryView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
       key: 'action',
       header: 'Actions',
       align: 'right',
-      render: (p) => (
+      render: (s) => (
         <div className="inline-flex items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={() => setViewStockProd(p)}
+            onClick={() => setViewStockProd(s)}
             className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="View inventory details"
+            title="View stock summary"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditStockProd(p);
-              setStockEditForm({
-                stockQty: String(p.stockQty),
-                minStock: String(p.minStock),
-                costPrice: String(p.costPrice),
-                sellPrice: String(p.sellPrice),
-              });
-            }}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit stock thresholds"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdjustModal(p);
-              setQtyDelta('0');
-              setAdjustNote('');
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Quick stock adjustment"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Adjust
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteStockProd(p)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete inventory item"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => openAdjustFor(s)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-xs font-medium text-[#1E396A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              title="Quick stock adjustment"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Adjust
+            </button>
+          )}
         </div>
       ),
     },
   ];
 
-  const movementColumns: ColumnDef<StockMovementRecord>[] = [
+  const movementColumns: ColumnDef<StockMovementDto>[] = [
     {
       key: 'date',
-      header: 'Date',
+      header: 'Timestamp',
       render: (m) => (
-        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{m.date}</span>
+        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+          {new Date(m.occurredAtUtc).toLocaleString()}
+        </span>
       ),
     },
     {
       key: 'prod',
       header: 'Product',
-      render: (m) => <span className="text-xs font-semibold text-slate-900 dark:text-white">{m.productName}</span>,
+      render: (m) => (
+        <span className="text-xs font-semibold text-slate-900 dark:text-white">
+          {m.productName}
+        </span>
+      ),
+    },
+    {
+      key: 'batch',
+      header: 'Batch #',
+      render: (m) => (
+        <span className="font-mono text-xs text-slate-600 dark:text-slate-300">{m.batchNumber}</span>
+      ),
     },
     {
       key: 'type',
       header: 'Movement Type',
-      render: (m) => <span className="text-xs font-medium text-[#1E396A] dark:text-sky-300">{m.type}</span>,
+      render: (m) => (
+        <span className="text-xs font-medium text-[#1E396A] dark:text-sky-300">
+          {m.movementType}
+        </span>
+      ),
     },
     {
       key: 'qty',
-      header: 'Qty Change',
+      header: 'Qty Delta',
       align: 'right',
       render: (m) => (
         <span
           className={`text-xs font-bold tabular-nums ${
-            m.qtyChange >= 0
+            m.quantityDelta >= 0
               ? 'text-[#16A34A] dark:text-emerald-400'
               : 'text-[#DC2626] dark:text-red-400'
           }`}
         >
-          {m.qtyChange >= 0 ? `+${m.qtyChange}` : m.qtyChange}
+          {m.quantityDelta >= 0 ? `+${m.quantityDelta}` : m.quantityDelta}
         </span>
       ),
     },
     {
       key: 'ref',
       header: 'Reference',
-      render: (m) => <span className="font-mono text-xs text-slate-600 dark:text-slate-300">{m.reference}</span>,
-    },
-    {
-      key: 'note',
-      header: 'Note',
-      render: (m) => <span className="text-xs text-slate-500 dark:text-slate-400">{m.note}</span>,
+      render: (m) => (
+        <span className="font-mono text-xs text-slate-600 dark:text-slate-300">
+          {m.referenceNumber}
+        </span>
+      ),
     },
     {
       key: 'actions',
-      header: 'Actions',
+      header: 'Details',
       align: 'right',
       render: (m) => (
-        <div className="inline-flex items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => setViewMovement(m)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="View movement"
-          >
-            <Eye className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditMovement(m);
-              setMovEditForm({
-                type: m.type,
-                qtyChange: String(m.qtyChange),
-                reference: m.reference,
-                date: m.date,
-                note: m.note,
-              });
-            }}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit movement"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteMovementTarget(m)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete movement"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setViewMovement(m)}
+          className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          title="View movement"
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
       ),
     },
   ];
 
+  if (loading) return <LoadingPanel message="Loading stock levels and movements..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadInventory()} />;
+
+  const adjustBatches = adjustProduct
+    ? batches.filter((b) => b.productId === adjustProduct.productId)
+    : [];
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setTab('stock')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
-            tab === 'stock'
-              ? 'bg-[#1E396A] text-white'
-              : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-          }`}
-        >
-          Current Stock ({scopedProducts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('low')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
-            tab === 'low'
-              ? 'bg-[#F05D21] text-white'
-              : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-          }`}
-        >
-          Low Stock Alerts ({lowStockProducts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('movements')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
-            tab === 'movements'
-              ? 'bg-[#1E396A] text-white'
-              : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-          }`}
-        >
-          Stock Movements &amp; History ({scopedMovements.length})
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTab('stock')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
+              tab === 'stock'
+                ? 'bg-[#1E396A] text-white'
+                : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Current Stock ({stockList.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('low')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
+              tab === 'low'
+                ? 'bg-[#F05D21] text-white'
+                : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Low Stock Alerts ({lowStockList.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('movements')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
+              tab === 'movements'
+                ? 'bg-[#1E396A] text-white'
+                : 'bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Stock Movements ({movements.length})
+          </button>
+        </div>
+
+        {canManage && products.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              const first = products[0];
+              setBatchForm({
+                productId: first?.id || '',
+                batchNumber: '',
+                expiryDate: '',
+                quantity: '',
+                unitCost: first ? String(first.costPrice) : '',
+                warehouseLocation: tenantScope === 'pharmacy' ? 'Main Shelf' : 'Zone A',
+              });
+              setAddBatchOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            Receive Stock Batch
+          </button>
+        )}
       </div>
 
       {tab === 'movements' ? (
         <DataTable
-          data={scopedMovements}
+          data={movements}
           columns={movementColumns}
           keyExtractor={(m) => m.id}
-          searchPlaceholder="Search product, reference, note..."
+          searchPlaceholder="Search product, batch, reference, note..."
           searchFilter={(m, q) =>
             m.productName.toLowerCase().includes(q) ||
-            m.reference.toLowerCase().includes(q) ||
+            m.batchNumber.toLowerCase().includes(q) ||
+            m.referenceNumber.toLowerCase().includes(q) ||
             m.note.toLowerCase().includes(q)
           }
+          emptyMessage="No stock movements recorded yet."
         />
       ) : (
         <DataTable
-          data={tab === 'low' ? lowStockProducts : scopedProducts}
+          data={tab === 'low' ? lowStockList : stockList}
           columns={stockColumns}
-          keyExtractor={(p) => p.id}
-          searchPlaceholder="Search SKU or product..."
-          searchFilter={(p, q) =>
-            p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
+          keyExtractor={(s) => s.productId}
+          searchPlaceholder="Search product name or SKU..."
+          searchFilter={(s, q) =>
+            s.productName.toLowerCase().includes(q) ||
+            (productById[s.productId]?.sku || '').toLowerCase().includes(q)
           }
+          emptyMessage="No inventory stock records found."
         />
       )}
 
+      {/* Adjust Stock Modal */}
       <Modal
-        open={adjustModal !== null}
-        onClose={() => setAdjustModal(null)}
-        title="Stock Quantity Adjustment"
-        subtitle={adjustModal ? `${adjustModal.name} (Current: ${adjustModal.stockQty} ${adjustModal.unit})` : ''}
+        open={adjustProduct !== null}
+        onClose={() => setAdjustProduct(null)}
+        title="Batch Stock Adjustment"
+        subtitle={adjustProduct ? adjustProduct.productName : ''}
         maxWidthClass="max-w-md"
         footer={
           <>
             <button
               type="button"
-              onClick={() => setAdjustModal(null)}
+              onClick={() => setAdjustProduct(null)}
               className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={!Number(qtyDelta) || !adjustNote.trim()}
-              onClick={() => {
-                if (adjustModal && Number(qtyDelta) && adjustNote.trim()) {
-                  adjustStock({
-                    productId: adjustModal.id,
-                    qtyChange: Number(qtyDelta),
-                    note: adjustNote.trim(),
-                    tenantScope,
-                  });
-                  onToast(`Adjusted stock for ${adjustModal.name} by ${qtyDelta}.`);
-                  setAdjustModal(null);
-                }
-              }}
+              disabled={submitting || !adjustBatchId || !Number(qtyDelta) || !adjustNote.trim()}
+              onClick={() => void handleAdjust()}
               className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
             >
-              Apply Adjustment
+              {submitting ? 'Applying...' : 'Apply Adjustment'}
             </button>
           </>
         }
       >
         <div className="space-y-4">
+          {adjustBatches.length === 0 ? (
+            <p className="text-xs text-[#D97706] dark:text-amber-400">
+              No batches exist for this product yet. Receive a batch first before adjusting quantities.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Target Batch *
+                </label>
+                <select
+                  value={adjustBatchId}
+                  onChange={(e) => setAdjustBatchId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
+                >
+                  {adjustBatches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.batchNumber} (Qty: {b.quantityOnHand}, Exp: {b.expiryDate})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Quantity Delta (negative for write-off, positive for surplus)
+                </label>
+                <input
+                  type="number"
+                  value={qtyDelta}
+                  onChange={(e) => setQtyDelta(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Adjustment Reason *
+                </label>
+                <input
+                  type="text"
+                  value={adjustNote}
+                  onChange={(e) => setAdjustNote(e.target.value)}
+                  placeholder="e.g. Physical recount or damaged packaging"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* Add Batch Modal */}
+      <Modal
+        open={addBatchOpen}
+        onClose={() => setAddBatchOpen(false)}
+        title="Receive Inventory Batch"
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setAddBatchOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                submitting ||
+                !batchForm.productId ||
+                !batchForm.batchNumber.trim() ||
+                !batchForm.expiryDate ||
+                !(Number(batchForm.quantity) > 0)
+              }
+              onClick={() => void handleAddBatch()}
+              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {submitting ? 'Saving...' : 'Save Batch'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Quantity Change (use negative for write-off/damage, positive for count surplus)
+              Product *
             </label>
-            <input
-              type="number"
-              value={qtyDelta}
-              onChange={(e) => setQtyDelta(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
+            <select
+              value={batchForm.productId}
+              onChange={(e) => {
+                const p = productById[e.target.value];
+                setBatchForm({
+                  ...batchForm,
+                  productId: e.target.value,
+                  unitCost: p ? String(p.costPrice) : batchForm.unitCost,
+                });
+              }}
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.sku})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Batch Number *
+              </label>
+              <input
+                type="text"
+                value={batchForm.batchNumber}
+                onChange={(e) => setBatchForm({ ...batchForm, batchNumber: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Expiry Date *
+              </label>
+              <input
+                type="date"
+                value={batchForm.expiryDate}
+                onChange={(e) => setBatchForm({ ...batchForm, expiryDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
+              />
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Quantity *
+              </label>
+              <input
+                type="number"
+                value={batchForm.quantity}
+                onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Unit Cost ($)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={batchForm.unitCost}
+                onChange={(e) => setBatchForm({ ...batchForm, unitCost: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Adjustment Reason *
+              Warehouse / Shelf Location
             </label>
             <input
               type="text"
-              value={adjustNote}
-              onChange={(e) => setAdjustNote(e.target.value)}
-              placeholder="e.g. Physical shelf recount or damaged vial removal"
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
+              value={batchForm.warehouseLocation}
+              onChange={(e) => setBatchForm({ ...batchForm, warehouseLocation: e.target.value })}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg"
             />
           </div>
         </div>
       </Modal>
 
-      {/* View Inventory Item Modal */}
+      {/* View Stock Summary Modal */}
       <Modal
         open={viewStockProd !== null}
         onClose={() => setViewStockProd(null)}
-        title={viewStockProd?.name || 'Inventory Details'}
-        subtitle={viewStockProd ? `${viewStockProd.sku} · ${viewStockProd.category}` : ''}
+        title={viewStockProd?.productName || 'Inventory Details'}
+        subtitle={viewStockProd ? productById[viewStockProd.productId]?.sku || '' : ''}
       >
         {viewStockProd && (
           <div className="grid sm:grid-cols-2 gap-4 text-xs">
             <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <p className="text-slate-500 dark:text-slate-400">Available Stock</p>
+              <p className="text-slate-500 dark:text-slate-400">Available Non-Expired Qty</p>
               <p className="font-bold text-base text-[#1E396A] dark:text-sky-300 mt-0.5 tabular-nums">
-                {viewStockProd.stockQty} {viewStockProd.unit}
+                {viewStockProd.availableNonExpiredQuantity}
+              </p>
+            </div>
+            <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
+              <p className="text-slate-500 dark:text-slate-400">Total Quantity On Hand</p>
+              <p className="font-bold text-base text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                {viewStockProd.totalQuantityOnHand}
               </p>
             </div>
             <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
               <p className="text-slate-500 dark:text-slate-400">Minimum Reorder Level</p>
               <p className="font-bold text-base text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {viewStockProd.minStock} {viewStockProd.unit}
+                {viewStockProd.minimumStockLevel}
               </p>
             </div>
             <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <p className="text-slate-500 dark:text-slate-400">Valuation (Cost Basis)</p>
-              <p className="font-bold text-base text-[#1E396A] dark:text-sky-300 mt-0.5 tabular-nums">
-                ${(viewStockProd.stockQty * viewStockProd.costPrice).toFixed(2)}
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <p className="text-slate-500 dark:text-slate-400">Unit Cost / Selling Price</p>
+              <p className="text-slate-500 dark:text-slate-400">Nearest Expiry Date</p>
               <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5 tabular-nums">
-                ${viewStockProd.costPrice.toFixed(2)} / ${viewStockProd.sellPrice.toFixed(2)}
+                {viewStockProd.nearestExpiryDate || '—'}
               </p>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Edit Inventory Item Modal */}
-      <Modal
-        open={editStockProd !== null}
-        onClose={() => setEditStockProd(null)}
-        title="Edit Inventory Stock & Thresholds"
-        subtitle={editStockProd ? `${editStockProd.sku} · ${editStockProd.name}` : ''}
-        maxWidthClass="max-w-md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditStockProd(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!editStockProd) return;
-                updateProduct(editStockProd.id, {
-                  stockQty: Math.max(0, Number(stockEditForm.stockQty) || 0),
-                  minStock: Math.max(0, Number(stockEditForm.minStock) || 0),
-                  costPrice: Math.max(0, Number(stockEditForm.costPrice) || 0),
-                  sellPrice: Math.max(0, Number(stockEditForm.sellPrice) || 0),
-                });
-                onToast(`Updated inventory parameters for ${editStockProd.name}.`);
-                setEditStockProd(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              Save Changes
-            </button>
-          </>
-        }
-      >
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Current Stock Qty
-            </label>
-            <input
-              type="number"
-              value={stockEditForm.stockQty}
-              onChange={(e) => setStockEditForm({ ...stockEditForm, stockQty: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Reorder Level
-            </label>
-            <input
-              type="number"
-              value={stockEditForm.minStock}
-              onChange={(e) => setStockEditForm({ ...stockEditForm, minStock: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Unit Cost ($)
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={stockEditForm.costPrice}
-              onChange={(e) => setStockEditForm({ ...stockEditForm, costPrice: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Selling Price ($)
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={stockEditForm.sellPrice}
-              onChange={(e) => setStockEditForm({ ...stockEditForm, sellPrice: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-            />
-          </div>
-        </div>
-      </Modal>
-
-      <DeleteConfirmModal
-        open={deleteStockProd !== null}
-        onClose={() => setDeleteStockProd(null)}
-        onConfirm={() => {
-          if (!deleteStockProd) return;
-          const res = deleteProduct(deleteStockProd.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
-        }}
-        recordType="inventory product"
-        recordLabel={deleteStockProd ? `${deleteStockProd.sku} — ${deleteStockProd.name}` : ''}
-      />
-
-      {/* View Stock Movement Modal */}
+      {/* View Movement Modal */}
       <Modal
         open={viewMovement !== null}
         onClose={() => setViewMovement(null)}
-        title="Stock Movement Details"
-        subtitle={viewMovement ? `${viewMovement.reference} · ${viewMovement.date}` : ''}
+        title="Stock Movement Audit Record"
+        subtitle={viewMovement ? `${viewMovement.referenceNumber} · ${viewMovement.batchNumber}` : ''}
         maxWidthClass="max-w-md"
       >
         {viewMovement && (
           <div className="space-y-3 text-xs">
             <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
               <p className="text-slate-500 dark:text-slate-400">Product</p>
-              <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{viewMovement.productName}</p>
+              <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                {viewMovement.productName}
+              </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
                 <p className="text-slate-500 dark:text-slate-400">Movement Type</p>
-                <p className="font-semibold text-[#1E396A] dark:text-sky-300 mt-0.5">{viewMovement.type}</p>
+                <p className="font-semibold text-[#1E396A] dark:text-sky-300 mt-0.5">
+                  {viewMovement.movementType}
+                </p>
               </div>
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-                <p className="text-slate-500 dark:text-slate-400">Quantity Change</p>
+                <p className="text-slate-500 dark:text-slate-400">Delta / Balance After</p>
                 <p className="font-bold tabular-nums mt-0.5 dark:text-white">
-                  {viewMovement.qtyChange >= 0 ? `+${viewMovement.qtyChange}` : viewMovement.qtyChange}
+                  {viewMovement.quantityDelta >= 0
+                    ? `+${viewMovement.quantityDelta}`
+                    : viewMovement.quantityDelta}{' '}
+                  (Bal: {viewMovement.balanceAfter})
                 </p>
               </div>
             </div>
             <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-              <p className="text-slate-500 dark:text-slate-400">Notes</p>
-              <p className="text-slate-700 dark:text-slate-200 mt-0.5">{viewMovement.note}</p>
+              <p className="text-slate-500 dark:text-slate-400">Audit Note</p>
+              <p className="text-slate-700 dark:text-slate-200 mt-0.5">
+                {viewMovement.note || '—'}
+              </p>
             </div>
           </div>
         )}
       </Modal>
-
-      {/* Edit Stock Movement Modal */}
-      <Modal
-        open={editMovement !== null}
-        onClose={() => setEditMovement(null)}
-        title="Edit Stock Movement"
-        subtitle={editMovement ? `${editMovement.reference} · ${editMovement.productName}` : ''}
-        maxWidthClass="max-w-md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditMovement(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!editMovement) return;
-                updateStockMovement(editMovement.id, {
-                  type: movEditForm.type,
-                  qtyChange: Number(movEditForm.qtyChange) || 0,
-                  reference: movEditForm.reference.trim() || editMovement.reference,
-                  date: movEditForm.date || editMovement.date,
-                  note: movEditForm.note.trim(),
-                });
-                onToast(`Updated stock movement ${movEditForm.reference}.`);
-                setEditMovement(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              Save Movement
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Movement Type
-              </label>
-              <select
-                value={movEditForm.type}
-                onChange={(e) =>
-                  setMovEditForm({
-                    ...movEditForm,
-                    type: e.target.value as StockMovementRecord['type'],
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-[#0D1628]"
-              >
-                <option value="Adjustment">Adjustment</option>
-                <option value="Purchase">Purchase</option>
-                <option value="Sale">Sale</option>
-                <option value="Return">Return</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Qty Change
-              </label>
-              <input
-                type="number"
-                value={movEditForm.qtyChange}
-                onChange={(e) => setMovEditForm({ ...movEditForm, qtyChange: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-              />
-            </div>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Reference
-              </label>
-              <input
-                type="text"
-                value={movEditForm.reference}
-                onChange={(e) => setMovEditForm({ ...movEditForm, reference: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Date
-              </label>
-              <input
-                type="date"
-                value={movEditForm.date}
-                onChange={(e) => setMovEditForm({ ...movEditForm, date: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Note
-            </label>
-            <input
-              type="text"
-              value={movEditForm.note}
-              onChange={(e) => setMovEditForm({ ...movEditForm, note: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-        </div>
-      </Modal>
-
-      <DeleteConfirmModal
-        open={deleteMovementTarget !== null}
-        onClose={() => setDeleteMovementTarget(null)}
-        onConfirm={() => {
-          if (!deleteMovementTarget) return;
-          const res = deleteStockMovement(deleteMovementTarget.id);
-          onToast(res.message, res.ok ? 'success' : 'error');
-        }}
-        isSoftDelete
-        recordType="stock movement"
-        recordLabel={
-          deleteMovementTarget
-            ? `${deleteMovementTarget.reference} — ${deleteMovementTarget.productName} (${
-                deleteMovementTarget.qtyChange >= 0
-                  ? `+${deleteMovementTarget.qtyChange}`
-                  : deleteMovementTarget.qtyChange
-              })`
-            : ''
-        }
-        warningMessage="Removing this movement archives its record and reverses its quantity change on the product's current stock."
-      />
     </div>
   );
 };
@@ -1167,31 +1363,42 @@ export const InventoryView: React.FC<ScopeProps> = ({ tenantScope, onToast }) =>
 export const BatchExpiryView: React.FC<{
   tenantScope: TenantScope;
   onToast?: (msg: string, type?: 'success' | 'error') => void;
-}> = ({ tenantScope, onToast }) => {
-  const { state, updateBatch, deleteBatch } = useDemoStore();
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Valid' | 'Near Expiry' | 'Expired'>('All');
-  const [viewingBatch, setViewingBatch] = useState<BatchRecord | null>(null);
-  const [editingBatch, setEditingBatch] = useState<BatchRecord | null>(null);
-  const [deletingBatch, setDeletingBatch] = useState<BatchRecord | null>(null);
-  const [batchForm, setBatchForm] = useState({
-    batchNumber: '',
-    supplierName: '',
-    expiryDate: '',
-    qty: '0',
-  });
+}> = () => {
+  const [batches, setBatches] = useState<InventoryBatchDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Valid' | 'Near Expiry' | 'Expired'>(
+    'All'
+  );
+  const [viewingBatch, setViewingBatch] = useState<InventoryBatchDto | null>(null);
 
-  const scopedBatches = useMemo(
+  const loadBatches = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const page = await inventoryService.getBatches({ page: 1, pageSize: 200 });
+      setBatches(page.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load batch expiry records.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBatches();
+  }, [loadBatches]);
+
+  const filteredBatches = useMemo(
     () =>
-      state.batches
-        .filter((b) => b.tenantScope === tenantScope)
-        .filter((b) => {
-          if (statusFilter === 'All') return true;
-          return getBatchStatus(b.expiryDate, state.systemConfig.expiryAlertDays) === statusFilter;
-        }),
-    [state.batches, tenantScope, statusFilter, state.systemConfig.expiryAlertDays]
+      batches.filter((b) => {
+        if (statusFilter === 'All') return true;
+        return normalizeExpiryStatusLabel(b.expiryStatus) === statusFilter;
+      }),
+    [batches, statusFilter]
   );
 
-  const columns: ColumnDef<BatchRecord>[] = [
+  const columns: ColumnDef<InventoryBatchDto>[] = [
     {
       key: 'batch',
       header: 'Batch Number',
@@ -1204,12 +1411,18 @@ export const BatchExpiryView: React.FC<{
     {
       key: 'product',
       header: 'Product Name',
-      render: (b) => <span className="font-semibold text-slate-900 dark:text-white">{b.productName}</span>,
+      render: (b) => (
+        <span className="font-semibold text-slate-900 dark:text-white">{b.productName}</span>
+      ),
     },
     {
-      key: 'supplier',
-      header: 'Supplier',
-      render: (b) => <span className="text-xs text-slate-600 dark:text-slate-300">{b.supplierName}</span>,
+      key: 'location',
+      header: 'Location',
+      render: (b) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">
+          {b.warehouseLocation || '—'}
+        </span>
+      ),
     },
     {
       key: 'exp',
@@ -1224,70 +1437,50 @@ export const BatchExpiryView: React.FC<{
       key: 'qty',
       header: 'Available Qty',
       align: 'right',
-      render: (b) => <span className="text-xs font-semibold tabular-nums dark:text-slate-200">{b.qty}</span>,
+      render: (b) => (
+        <span className="text-xs font-semibold tabular-nums dark:text-slate-200">
+          {b.quantityOnHand}
+        </span>
+      ),
     },
     {
       key: 'status',
       header: 'Expiry Status',
-      render: (b) => (
-        <StatusLabel label={getBatchStatus(b.expiryDate, state.systemConfig.expiryAlertDays)} />
-      ),
+      render: (b) => <StatusLabel label={normalizeExpiryStatusLabel(b.expiryStatus)} />,
     },
     {
       key: 'actions',
       header: 'Actions',
       align: 'right',
       render: (b) => (
-        <div className="inline-flex items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => setViewingBatch(b)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="View batch"
-          >
-            <Eye className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingBatch(b);
-              setBatchForm({
-                batchNumber: b.batchNumber,
-                supplierName: b.supplierName,
-                expiryDate: b.expiryDate,
-                qty: String(b.qty),
-              });
-            }}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-[#396BA4] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-            title="Edit batch"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeletingBatch(b)}
-            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#0D1628] text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
-            title="Delete batch"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setViewingBatch(b)}
+          className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1628] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          title="View batch"
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
       ),
     },
   ];
 
+  if (loading) return <LoadingPanel message="Loading batch and expiry tracking records..." />;
+  if (error) return <ErrorRetryPanel message={error} onRetry={() => void loadBatches()} />;
+
   return (
     <div className="space-y-4">
       <DataTable
-        data={scopedBatches}
+        data={filteredBatches}
         columns={columns}
         keyExtractor={(b) => b.id}
-        searchPlaceholder="Search batch number or product name..."
+        searchPlaceholder="Search batch number, product name, location..."
         searchFilter={(b, q) =>
           b.batchNumber.toLowerCase().includes(q) ||
           b.productName.toLowerCase().includes(q) ||
-          b.supplierName.toLowerCase().includes(q)
+          (b.warehouseLocation || '').toLowerCase().includes(q)
         }
+        emptyMessage="No inventory batches match this filter."
         toolbarExtra={
           <div className="flex items-center gap-1 p-1 bg-[#F4F6F9] dark:bg-[#0D1628] rounded-lg">
             {(['All', 'Near Expiry', 'Expired', 'Valid'] as const).map((st) => (
@@ -1319,20 +1512,26 @@ export const BatchExpiryView: React.FC<{
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
               <span className="text-slate-500 dark:text-slate-400">Expiry Status</span>
-              <StatusLabel label={getBatchStatus(viewingBatch.expiryDate, state.systemConfig.expiryAlertDays)} />
+              <StatusLabel label={normalizeExpiryStatusLabel(viewingBatch.expiryStatus)} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-                <p className="text-slate-500 dark:text-slate-400">Quantity</p>
-                <p className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">{viewingBatch.qty}</p>
+                <p className="text-slate-500 dark:text-slate-400">Quantity On Hand</p>
+                <p className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                  {viewingBatch.quantityOnHand}
+                </p>
               </div>
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
                 <p className="text-slate-500 dark:text-slate-400">Expiry Date</p>
-                <p className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">{viewingBatch.expiryDate}</p>
+                <p className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                  {viewingBatch.expiryDate}
+                </p>
               </div>
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
-                <p className="text-slate-500 dark:text-slate-400">Supplier</p>
-                <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">{viewingBatch.supplierName}</p>
+                <p className="text-slate-500 dark:text-slate-400">Location</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
+                  {viewingBatch.warehouseLocation || '—'}
+                </p>
               </div>
               <div className="p-3 rounded-lg bg-[#F4F6F9] dark:bg-[#0D1628]">
                 <p className="text-slate-500 dark:text-slate-400">Received Date</p>
@@ -1344,98 +1543,6 @@ export const BatchExpiryView: React.FC<{
           </div>
         )}
       </Modal>
-
-      <Modal
-        open={editingBatch !== null}
-        onClose={() => setEditingBatch(null)}
-        title="Edit Batch Record"
-        subtitle={editingBatch ? `${editingBatch.batchNumber} · ${editingBatch.productName}` : ''}
-        maxWidthClass="max-w-md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setEditingBatch(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#0D1628]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!editingBatch) return;
-                updateBatch(editingBatch.id, {
-                  batchNumber: batchForm.batchNumber.trim() || editingBatch.batchNumber,
-                  supplierName: batchForm.supplierName.trim() || editingBatch.supplierName,
-                  expiryDate: batchForm.expiryDate || editingBatch.expiryDate,
-                  qty: Math.max(0, Number(batchForm.qty) || 0),
-                });
-                onToast?.(`Updated batch ${batchForm.batchNumber}.`);
-                setEditingBatch(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#F05D21] hover:bg-[#d94f18] text-white text-xs font-semibold"
-            >
-              Save Changes
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Batch Number</label>
-            <input
-              type="text"
-              value={batchForm.batchNumber}
-              onChange={(e) => setBatchForm({ ...batchForm, batchNumber: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg font-mono"
-            />
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Expiry Date</label>
-              <input
-                type="date"
-                value={batchForm.expiryDate}
-                onChange={(e) => setBatchForm({ ...batchForm, expiryDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Quantity</label>
-              <input
-                type="number"
-                value={batchForm.qty}
-                onChange={(e) => setBatchForm({ ...batchForm, qty: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg tabular-nums"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier</label>
-            <input
-              type="text"
-              value={batchForm.supplierName}
-              onChange={(e) => setBatchForm({ ...batchForm, supplierName: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg"
-            />
-          </div>
-        </div>
-      </Modal>
-
-      <DeleteConfirmModal
-        open={deletingBatch !== null}
-        onClose={() => setDeletingBatch(null)}
-        onConfirm={() => {
-          if (!deletingBatch) return;
-          const res = deleteBatch(deletingBatch.id);
-          onToast?.(res.message, res.ok ? 'success' : 'error');
-        }}
-        recordType="batch"
-        recordLabel={
-          deletingBatch ? `${deletingBatch.batchNumber} — ${deletingBatch.productName} (${deletingBatch.qty} units)` : ''
-        }
-        warningMessage="Deleting this batch will deduct its remaining units from available product stock and log an inventory adjustment."
-      />
     </div>
   );
 };

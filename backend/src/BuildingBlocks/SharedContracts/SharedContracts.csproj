@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eClinic.SharedContracts</AssemblyName>
+    <RootNamespace>eClinic.SharedContracts</RootNamespace>
+  </PropertyGroup>
+</Project>

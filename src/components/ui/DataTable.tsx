@@ -16,6 +16,7 @@ interface DataTableProps<T> {
   searchFilter?: (row: T, query: string) => boolean;
   pageSize?: number;
   emptyTitle?: string;
+  emptyMessage?: string;
   emptyDescription?: string;
   toolbarExtra?: React.ReactNode;
 }
@@ -28,6 +29,7 @@ export function DataTable<T>({
   searchFilter,
   pageSize = 8,
   emptyTitle = 'No matching records',
+  emptyMessage,
   emptyDescription = 'Adjust your filters or add a new record to get started.',
   toolbarExtra,
 }: DataTableProps<T>) {
@@ -76,7 +78,7 @@ export function DataTable<T>({
       {paged.length === 0 ? (
         <div className="px-6 py-12 text-center">
           <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            {emptyTitle}
+            {emptyMessage ?? emptyTitle}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {emptyDescription}
