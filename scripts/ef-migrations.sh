@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Run EF Core Initial Migration generation and PostgreSQL database update across all 16 services
-# Requires .NET 8 SDK, dotnet-ef tool, and PostgreSQL running on localhost:5432 (or via Docker Compose).
+# Requires .NET 10 SDK, dotnet-ef tool, and PostgreSQL running on localhost:5432 (or via Docker Compose).
 
 SERVICES=(
   "Identity:IdentityDbContext"

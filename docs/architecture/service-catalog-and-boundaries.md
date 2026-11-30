@@ -70,7 +70,7 @@
 
 ---
 
-## 5. Verification & EF Core Migration Commands (Host with .NET 8 SDK & PostgreSQL 16)
+## 5. Verification & EF Core Migration Commands (Host with .NET 10 SDK & PostgreSQL)
 
 ```bash
 # 1. Start PostgreSQL 16 + Redis (initializes all 16 schemas via database/init/01-create-schemas.sql)
@@ -83,7 +83,7 @@ dotnet test backend/eClinic.sln -c Release --no-build
 
 # 3. Generate & apply EF Core InitialCreate migrations for all 16 DbContexts
 # (Repeat per service or loop across all 16 Api/Infrastructure pairs)
-dotnet tool install --global dotnet-ef --version 8.0.11
+dotnet tool install --global dotnet-ef --version 10.0.15
 for pair in \
   "Identity:IdentityDbContext" \
   "TenantManagement:TenantDbContext" \

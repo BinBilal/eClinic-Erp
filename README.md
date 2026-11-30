@@ -1,6 +1,6 @@
 # eClinic ERP — Real Environment Architecture & Provisioning Guide
 
-**eClinic ERP** (`MI'AH ICT Solutions`) is a multi-tenant healthcare operations platform separating a self-contained React + TypeScript + Vite SPA under `frontend/` from 16 isolated .NET 8 / PostgreSQL microservices and YARP API Gateway under `backend/`.
+**eClinic ERP** (`MI'AH ICT Solutions`) is a multi-tenant healthcare operations platform separating a self-contained React + TypeScript + Vite SPA under `frontend/` from 16 isolated .NET 10 LTS / PostgreSQL microservices and YARP API Gateway under `backend/`.
 
 ## Repository Structure
 
@@ -15,7 +15,7 @@ eClinic/
 │   ├── tsconfig.json     # Frontend TypeScript config
 │   ├── vite.config.ts    # Vite + Tailwind v4 configuration
 │   └── .env.example      # VITE_API_BASE_URL configuration template
-├── backend/              # 16 .NET 8 microservices, shared building blocks, tests, YARP API Gateway
+├── backend/              # 16 .NET 10 LTS microservices, shared building blocks, tests, YARP API Gateway
 ├── database/             # Schema initialization & safe PostgreSQL demo cleanup SQL
 ├── infrastructure/       # Docker Compose & NGINX reverse-proxy config
 ├── scripts/              # EF Core migration, backup/cleanup & initial provisioning scripts
@@ -57,7 +57,7 @@ Seeders no longer contain hardcoded emails, demo tenants, or default passwords.
    - **Account 1**: Super Admin (`Platform`)
    - **Account 2**: Pharmacy Tenant & Primary Admin (`Pharmacy`)
    - **Account 3**: Pharmaceutical Tenant & Primary Admin (`Pharmaceutical`)
-3. Run the idempotent provisioning runner (requires .NET 8 SDK & PostgreSQL):
+3. Run the idempotent provisioning runner (requires .NET 10 SDK & PostgreSQL):
    ```bash
    chmod +x scripts/provision-initial-accounts.sh
    ./scripts/provision-initial-accounts.sh
@@ -85,7 +85,7 @@ npm test
 npm run build
 ```
 
-## Backend Build & Test (Requires .NET 8 SDK + PostgreSQL 16)
+## Backend Build & Test (Requires .NET 10 SDK + PostgreSQL)
 
 ```bash
 dotnet test backend/eClinic.sln

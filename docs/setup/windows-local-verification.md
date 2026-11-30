@@ -6,16 +6,16 @@ Use this step-by-step guide to verify restoration, compilation, all 16 PostgreSQ
 
 ## 1. Prerequisites (Windows)
 
-1. **Install .NET 8 SDK (`8.0.x`)**:
+1. **Install .NET 10 LTS SDK (`10.0.x`)**:
    ```powershell
-   winget install Microsoft.DotNet.SDK.8
+   winget install Microsoft.DotNet.SDK.10
    dotnet --info
    ```
-   Confirm `8.0.x` is installed (`backend/global.json` pins `8.0.100` with `rollForward: latestFeature`).
+   Confirm `10.0.x` is installed (`backend/global.json` pins `10.0.100` with `rollForward: latestFeature`).
 
-2. **Install EF Core Global CLI Tool (`8.0.11` matching project packages)**:
+2. **Install EF Core Global CLI Tool (`10.0.15` matching project packages)**:
    ```powershell
-   dotnet tool install --global dotnet-ef --version 8.0.11
+   dotnet tool install --global dotnet-ef --version 10.0.15
    dotnet ef --version
    ```
 
@@ -52,7 +52,7 @@ $env:ConnectionStrings__TenantDb          = $env:ECLINIC_DEFAULT_DB
 
 ---
 
-## 3. Restore & Build All 90 Solution Projects (.NET 8)
+## 3. Restore & Build All 90 Solution Projects (.NET 10 LTS)
 
 ```powershell
 dotnet restore backend\eClinic.sln

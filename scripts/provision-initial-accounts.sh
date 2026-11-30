@@ -13,7 +13,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${1:-$ROOT_DIR/.env.bootstrap}"
 
 if ! command -v dotnet >/dev/null 2>&1; then
-  echo "ERROR: .NET 8 SDK ('dotnet') is required to run provisioning." >&2
+  echo "ERROR: .NET 10 SDK ('dotnet') is required to run provisioning." >&2
   exit 1
 fi
 
