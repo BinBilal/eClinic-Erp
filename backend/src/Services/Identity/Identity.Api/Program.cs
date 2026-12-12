@@ -33,6 +33,13 @@ if (args.Contains("--provision-initial"))
         app.Logger);
     if (!args.Contains("--run")) return;
 }
+else
+{
+    await IdentitySeeder.ProvisionSuperAdminOnStartupAsync(
+        app.Services,
+        app.Configuration,
+        app.Logger);
+}
 
 app.Run();
 

@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace eClinic.Identity.Infrastructure.Persistence;
 
-public sealed class InitialAccountSeedOptions
+public sealed record InitialAccountSeedOptions
 {
     public Guid? UserId { get; set; }
     public string Email { get; set; } = string.Empty;
@@ -39,6 +39,13 @@ public static class IdentitySeeder
         "benaadirpharma"
     ];
 
+    private static readonly string[] BlockedDemoPasswords =
+    [
+        "EClinic@Super2026!",
+        "Pharmacy@2026!",
+        "Pharma@2026!"
+    ];
+
     /// <summary>
     /// Seeds ONLY canonical permissions, system roles, and role-permission mappings.
     /// Does NOT seed any user accounts or credentials.
@@ -52,7 +59,10 @@ public static class IdentitySeeder
         var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
 
-        await db.Database.MigrateAsync();
+        if (db.Database.IsRelational())
+        {
+            await db.Database.MigrateAsync();
+        }
 
         foreach (var code in Permissions.All)
         {
@@ -72,6 +82,56 @@ public static class IdentitySeeder
         await EnsureRoleAsync(roleManager, db, RoleNames.SuperAdmin, "MI'AH ICT Solutions Platform Administrator", Permissions.SuperAdminPermissions);
         await EnsureRoleAsync(roleManager, db, RoleNames.PharmacyAdmin, "Pharmacy Tenant Administrator", Permissions.PharmacyAdminPermissions);
         await EnsureRoleAsync(roleManager, db, RoleNames.PharmaceuticalAdmin, "Pharmaceutical Tenant Administrator", Permissions.PharmaceuticalAdminPermissions);
+    }
+
+    /// <summary>
+    /// Automatically and idempotently provisions the platform Super Admin account on startup
+    /// when configured via environment variables or secure configuration (InitialProvisioning:SuperAdmin or SuperAdmin).
+    /// Returns immediately without connecting to PostgreSQL if no valid configuration is supplied.
+    /// </summary>
+    public static async Task ProvisionSuperAdminOnStartupAsync(
+        IServiceProvider serviceProvider,
+        IConfiguration configuration,
+        ILogger? logger = null)
+    {
+        var spec = LoadSuperAdminStartupSpec(configuration);
+        if (spec is null)
+            return;
+
+        if (IsMissingOrPlaceholder(spec.Email) || !spec.Email.Contains('@'))
+        {
+            logger?.LogDebug("Skipping startup SuperAdmin provisioning: missing or placeholder Email.");
+            return;
+        }
+
+        if (IsMissingOrPlaceholderPassword(spec.TemporaryPassword))
+        {
+            logger?.LogWarning(
+                "Skipping startup SuperAdmin provisioning for {Email}: missing, placeholder, or disallowed password.",
+                spec.Email.Trim().ToLowerInvariant());
+            return;
+        }
+
+        if (spec.TenantId.HasValue)
+        {
+            throw new InvalidOperationException(
+                $"Platform SuperAdmin account '{spec.Email}' must not be bound to a TenantId.");
+        }
+
+        await SeedReferenceDataAsync(serviceProvider);
+
+        using var scope = serviceProvider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var resolvedLogger = logger ?? scope.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("IdentityProvisioner");
+
+        await ProvisionSingleAccountAsync(
+            db,
+            userManager,
+            spec with { RoleName = RoleNames.SuperAdmin, TenantType = nameof(TenantType.Platform), TenantId = null },
+            spec.TemporaryPassword!.Trim(),
+            resolvedLogger,
+            "startup-bootstrap");
     }
 
     /// <summary>
@@ -127,86 +187,38 @@ public static class IdentitySeeder
                     $"Platform SuperAdmin account '{spec.Email}' must not be bound to a TenantId.");
             }
 
-            var normalizedEmail = spec.Email.Trim().ToLowerInvariant();
-            var existing = await db.Users.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(u => u.NormalizedEmail == normalizedEmail.ToUpperInvariant()
-                                       || (spec.UserId.HasValue && u.Id == spec.UserId.Value));
-
-            if (existing is not null)
-            {
-                if (!await userManager.IsInRoleAsync(existing, spec.RoleName))
-                {
-                    await userManager.AddToRoleAsync(existing, spec.RoleName);
-                }
-
-                resolvedLogger?.LogInformation(
-                    "Initial account for {Email} ({RoleName}) already exists with ID {UserId}; preserved existing credentials.",
-                    normalizedEmail,
-                    spec.RoleName,
-                    existing.Id);
-                continue;
-            }
-
-            var temporaryPassword = !IsMissingOrPlaceholder(spec.TemporaryPassword)
+            var hasConfiguredPassword = !IsMissingOrPlaceholderPassword(spec.TemporaryPassword);
+            var temporaryPassword = hasConfiguredPassword
                 ? spec.TemporaryPassword!.Trim()
                 : GenerateCryptographicTemporaryPassword();
 
-            var user = new ApplicationUser
-            {
-                Id = spec.UserId.HasValue && spec.UserId.Value != Guid.Empty ? spec.UserId.Value : Guid.NewGuid(),
-                UserName = normalizedEmail,
-                Email = normalizedEmail,
-                EmailConfirmed = true,
-                FullName = spec.FullName.Trim(),
-                TenantId = tenantType == TenantType.Platform ? null : spec.TenantId,
-                TenantType = tenantType,
-                IsActive = true,
-                MustChangePassword = true // Enforced for initial bootstrap handoff regardless of override
-            };
+            var effectiveSpec = hasConfiguredPassword
+                ? spec
+                : spec with { MustChangePassword = true };
 
-            var createResult = await userManager.CreateAsync(user, temporaryPassword);
-            if (!createResult.Succeeded)
-            {
-                var errors = string.Join("; ", createResult.Errors.Select(e => $"{e.Code}: {e.Description}"));
-                throw new InvalidOperationException($"Failed to provision initial user '{normalizedEmail}': {errors}");
-            }
-
-            var roleResult = await userManager.AddToRoleAsync(user, spec.RoleName);
-            if (!roleResult.Succeeded)
-            {
-                var errors = string.Join("; ", roleResult.Errors.Select(e => $"{e.Code}: {e.Description}"));
-                throw new InvalidOperationException($"Failed to assign role '{spec.RoleName}' to '{normalizedEmail}': {errors}");
-            }
-
-            db.SecurityEvents.Add(new SecurityEvent
-            {
-                UserId = user.Id,
-                TenantId = user.TenantId,
-                EventType = SecurityEventType.AccountActivated,
-                Description = $"Initial real account provisioned for role {spec.RoleName} with mandatory first-login password change.",
-                IpAddress = "bootstrap-cli"
-            });
-            await db.SaveChangesAsync();
-
-            resolvedLogger?.LogInformation(
-                "Provisioned real account {Email} (UserId={UserId}, Role={RoleName}, TenantId={TenantId}, MustChangePassword=true).",
-                normalizedEmail,
-                user.Id,
-                spec.RoleName,
-                user.TenantId);
-
-            provisionedCredentials.Add(new
-            {
-                userId = user.Id,
-                email = normalizedEmail,
-                fullName = user.FullName,
-                role = spec.RoleName,
-                tenantType = tenantType.ToString(),
-                tenantId = user.TenantId,
+            var createdUser = await ProvisionSingleAccountAsync(
+                db,
+                userManager,
+                effectiveSpec,
                 temporaryPassword,
-                mustChangePassword = true,
-                provisionedAtUtc = DateTime.UtcNow
-            });
+                resolvedLogger,
+                "bootstrap-cli");
+
+            if (createdUser is not null)
+            {
+                provisionedCredentials.Add(new
+                {
+                    userId = createdUser.Id,
+                    email = createdUser.Email,
+                    fullName = createdUser.FullName,
+                    role = effectiveSpec.RoleName,
+                    tenantType = createdUser.TenantType.ToString(),
+                    tenantId = createdUser.TenantId,
+                    temporaryPassword,
+                    mustChangePassword = createdUser.MustChangePassword,
+                    provisionedAtUtc = DateTime.UtcNow
+                });
+            }
         }
 
         var outputPath = configuration["InitialProvisioning:OutputCredentialsPath"];
@@ -214,6 +226,131 @@ public static class IdentitySeeder
         {
             await WriteSealedCredentialsFileAsync(outputPath.Trim(), provisionedCredentials, resolvedLogger);
         }
+    }
+
+    private static async Task<ApplicationUser?> ProvisionSingleAccountAsync(
+        IdentityDbContext db,
+        UserManager<ApplicationUser> userManager,
+        InitialAccountSeedOptions spec,
+        string password,
+        ILogger? resolvedLogger,
+        string eventSourceIp)
+    {
+        var tenantType = Enum.Parse<TenantType>(spec.TenantType, ignoreCase: true);
+        var normalizedEmail = spec.Email.Trim().ToLowerInvariant();
+        var upperNormalizedEmail = normalizedEmail.ToUpperInvariant();
+
+        var existing = await db.Users.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(u => u.NormalizedEmail == upperNormalizedEmail
+                                   || (spec.UserId.HasValue && u.Id == spec.UserId.Value));
+
+        if (existing is not null)
+        {
+            if (string.Equals(spec.RoleName, RoleNames.SuperAdmin, StringComparison.OrdinalIgnoreCase))
+            {
+                if (existing.TenantId.HasValue || existing.TenantType != TenantType.Platform)
+                {
+                    throw new InvalidOperationException(
+                        $"Existing user '{normalizedEmail}' is tenant-scoped and cannot be repurposed as Platform SuperAdmin.");
+                }
+            }
+
+            if (!await userManager.IsInRoleAsync(existing, spec.RoleName))
+            {
+                await userManager.AddToRoleAsync(existing, spec.RoleName);
+            }
+
+            resolvedLogger?.LogInformation(
+                "Initial account for {Email} ({RoleName}) already exists with ID {UserId}; preserved existing credentials.",
+                normalizedEmail,
+                spec.RoleName,
+                existing.Id);
+            return null;
+        }
+
+        if (string.Equals(spec.RoleName, RoleNames.SuperAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            var existingSuperAdmins = await userManager.GetUsersInRoleAsync(RoleNames.SuperAdmin);
+            var existingPlatformSuperAdmin = existingSuperAdmins.FirstOrDefault(u =>
+                u.TenantType == TenantType.Platform && !u.TenantId.HasValue);
+
+            if (existingPlatformSuperAdmin is not null)
+            {
+                resolvedLogger?.LogInformation(
+                    "Platform SuperAdmin account already exists (UserId={UserId}, Email={ExistingEmail}); skipping duplicate creation for {Email}.",
+                    existingPlatformSuperAdmin.Id,
+                    existingPlatformSuperAdmin.Email,
+                    normalizedEmail);
+                return null;
+            }
+        }
+
+        var user = new ApplicationUser
+        {
+            Id = spec.UserId.HasValue && spec.UserId.Value != Guid.Empty ? spec.UserId.Value : Guid.NewGuid(),
+            UserName = normalizedEmail,
+            Email = normalizedEmail,
+            EmailConfirmed = true,
+            FullName = string.IsNullOrWhiteSpace(spec.FullName)
+                ? "MI'AH ICT Solutions Super Admin"
+                : spec.FullName.Trim(),
+            TenantId = tenantType == TenantType.Platform ? null : spec.TenantId,
+            TenantType = tenantType,
+            IsActive = true,
+            MustChangePassword = spec.MustChangePassword
+        };
+
+        var createResult = await userManager.CreateAsync(user, password);
+        if (!createResult.Succeeded)
+        {
+            var errors = string.Join("; ", createResult.Errors.Select(e => $"{e.Code}: {e.Description}"));
+            throw new InvalidOperationException($"Failed to provision initial user '{normalizedEmail}': {errors}");
+        }
+
+        var roleResult = await userManager.AddToRoleAsync(user, spec.RoleName);
+        if (!roleResult.Succeeded)
+        {
+            var errors = string.Join("; ", roleResult.Errors.Select(e => $"{e.Code}: {e.Description}"));
+            throw new InvalidOperationException($"Failed to assign role '{spec.RoleName}' to '{normalizedEmail}': {errors}");
+        }
+
+        db.SecurityEvents.Add(new SecurityEvent
+        {
+            UserId = user.Id,
+            TenantId = user.TenantId,
+            EventType = SecurityEventType.AccountActivated,
+            Description = $"Initial real account provisioned for role {spec.RoleName}.",
+            IpAddress = eventSourceIp
+        });
+        await db.SaveChangesAsync();
+
+        resolvedLogger?.LogInformation(
+            "Provisioned real account {Email} (UserId={UserId}, Role={RoleName}, TenantId={TenantId}, MustChangePassword={MustChangePassword}).",
+            normalizedEmail,
+            user.Id,
+            spec.RoleName,
+            user.TenantId,
+            user.MustChangePassword);
+
+        return user;
+    }
+
+    private static InitialAccountSeedOptions? LoadSuperAdminStartupSpec(IConfiguration configuration)
+    {
+        var primary = configuration.GetSection("InitialProvisioning:SuperAdmin");
+        if (primary.Exists())
+        {
+            var bound = BindAccountSection(primary, RoleNames.SuperAdmin, nameof(TenantType.Platform), allowMissingFullName: true);
+            if (bound is not null) return bound;
+        }
+
+        var fallback = configuration.GetSection("SuperAdmin");
+        if (fallback.Exists())
+        {
+            return BindAccountSection(fallback, RoleNames.SuperAdmin, nameof(TenantType.Platform), allowMissingFullName: true);
+        }
+
+        return null;
     }
 
     private static List<InitialAccountSeedOptions> LoadAccountSpecs(IConfiguration configuration)
@@ -228,6 +365,11 @@ public static class IdentitySeeder
         }
 
         AddNamedSpec(configuration, "InitialProvisioning:SuperAdmin", RoleNames.SuperAdmin, nameof(TenantType.Platform), specs);
+        if (!specs.Any(s => string.Equals(s.RoleName, RoleNames.SuperAdmin, StringComparison.OrdinalIgnoreCase)))
+        {
+            AddNamedSpec(configuration, "SuperAdmin", RoleNames.SuperAdmin, nameof(TenantType.Platform), specs);
+        }
+
         AddNamedSpec(configuration, "InitialProvisioning:PharmacyAdmin", RoleNames.PharmacyAdmin, nameof(TenantType.Pharmacy), specs);
         AddNamedSpec(configuration, "InitialProvisioning:PharmaceuticalAdmin", RoleNames.PharmaceuticalAdmin, nameof(TenantType.Pharmaceutical), specs);
 
@@ -251,23 +393,36 @@ public static class IdentitySeeder
     private static InitialAccountSeedOptions? BindAccountSection(
         IConfigurationSection section,
         string defaultRole,
-        string defaultTenantType)
+        string defaultTenantType,
+        bool allowMissingFullName = false)
     {
         var email = section["Email"] ?? string.Empty;
         var fullName = section["FullName"] ?? string.Empty;
         if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(fullName))
             return null;
 
+        if (allowMissingFullName && string.IsNullOrWhiteSpace(fullName))
+        {
+            fullName = "MI'AH ICT Solutions Super Admin";
+        }
+
+        var password = !string.IsNullOrWhiteSpace(section["Password"])
+            ? section["Password"]
+            : section["TemporaryPassword"];
+
+        var mustChangePassword = !bool.TryParse(section["MustChangePassword"], out var parsedMustChange)
+            || parsedMustChange;
+
         return new InitialAccountSeedOptions
         {
             UserId = Guid.TryParse(section["UserId"], out var uid) ? uid : null,
             Email = email,
             FullName = fullName,
-            TemporaryPassword = section["TemporaryPassword"],
+            TemporaryPassword = password,
             TenantId = Guid.TryParse(section["TenantId"], out var tid) ? tid : null,
             TenantType = string.IsNullOrWhiteSpace(section["TenantType"]) ? defaultTenantType : section["TenantType"]!,
             RoleName = string.IsNullOrWhiteSpace(section["RoleName"]) ? defaultRole : section["RoleName"]!,
-            MustChangePassword = true
+            MustChangePassword = mustChangePassword
         };
     }
 
@@ -277,6 +432,14 @@ public static class IdentitySeeder
         var trimmed = value.Trim();
         return BlockedDemoOrPlaceholderMarkers.Any(marker =>
             trimmed.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsMissingOrPlaceholderPassword(string? value)
+    {
+        if (IsMissingOrPlaceholder(value)) return true;
+        var trimmed = value!.Trim();
+        return BlockedDemoPasswords.Any(blocked =>
+            string.Equals(trimmed, blocked, StringComparison.Ordinal));
     }
 
     private static string GenerateCryptographicTemporaryPassword()

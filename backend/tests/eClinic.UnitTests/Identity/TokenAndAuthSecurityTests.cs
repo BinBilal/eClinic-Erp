@@ -9,8 +9,10 @@ using eClinic.ServiceDefaults;
 using eClinic.SharedContracts.Authorization;
 using eClinic.SharedContracts.Tenancy;
 using FluentAssertions;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -210,5 +212,109 @@ public sealed class TokenAndAuthSecurityTests
         var res = await service.RotateRefreshTokenAsync(initial.PlainTextToken, "127.0.0.1");
         res.IsFailure.Should().BeTrue();
         res.Error.Code.Should().Be("auth.session_revoked");
+    }
+
+    [Fact]
+    public async Task ProvisionSuperAdminOnStartupAsync_ShouldCreatePlatformScopedHashedAdmin_AndBeIdempotent()
+    {
+        var dbName = $"identity-seed-{Guid.NewGuid()}";
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<IdentityDbContext>(o => o.UseInMemoryDatabase(dbName));
+        services.AddIdentityCore<ApplicationUser>(options =>
+            {
+                options.Password.RequireDigit = true;
+                options.Password.RequireLowercase = true;
+                options.Password.RequireUppercase = true;
+                options.Password.RequireNonAlphanumeric = false;
+                options.Password.RequiredLength = 8;
+                options.User.RequireUniqueEmail = true;
+            })
+            .AddRoles<ApplicationRole>()
+            .AddEntityFrameworkStores<IdentityDbContext>();
+
+        await using var provider = services.BuildServiceProvider();
+
+        const string email = "platform.owner@miah-test.so";
+        const string initialSecret = "MiahTest#987654";
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["InitialProvisioning:SuperAdmin:Email"] = email,
+                ["InitialProvisioning:SuperAdmin:FullName"] = "MI'AH Platform Owner",
+                ["InitialProvisioning:SuperAdmin:Password"] = initialSecret,
+                ["InitialProvisioning:SuperAdmin:MustChangePassword"] = "false"
+            })
+            .Build();
+
+        await IdentitySeeder.ProvisionSuperAdminOnStartupAsync(provider, config);
+        // Second invocation with different credentials must not duplicate or overwrite existing SuperAdmin
+        var secondConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["InitialProvisioning:SuperAdmin:Email"] = "second.owner@miah-test.so",
+                ["InitialProvisioning:SuperAdmin:FullName"] = "Duplicate Owner",
+                ["InitialProvisioning:SuperAdmin:Password"] = "OtherTest#987654"
+            })
+            .Build();
+
+        await IdentitySeeder.ProvisionSuperAdminOnStartupAsync(provider, secondConfig);
+
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+
+        var users = await db.Users.IgnoreQueryFilters().ToListAsync();
+        users.Should().HaveCount(1);
+
+        var admin = users.Single();
+        admin.Email.Should().Be(email);
+        admin.TenantId.Should().BeNull();
+        admin.TenantType.Should().Be(TenantType.Platform);
+        admin.IsActive.Should().BeTrue();
+        admin.MustChangePassword.Should().BeFalse();
+        admin.PasswordHash.Should().NotBeNullOrWhiteSpace();
+        admin.PasswordHash.Should().NotBe(initialSecret);
+
+        (await userManager.CheckPasswordAsync(admin, initialSecret)).Should().BeTrue();
+        (await userManager.IsInRoleAsync(admin, RoleNames.SuperAdmin)).Should().BeTrue();
+
+        var superAdminRole = await roleManager.FindByNameAsync(RoleNames.SuperAdmin);
+        superAdminRole.Should().NotBeNull();
+        var grantedCodes = await db.RolePermissions
+            .Where(rp => rp.RoleId == superAdminRole!.Id)
+            .Select(rp => rp.Permission.Code)
+            .ToListAsync();
+        grantedCodes.Should().BeEquivalentTo(Permissions.SuperAdminPermissions);
+    }
+
+    [Fact]
+    public async Task ProvisionSuperAdminOnStartupAsync_ShouldSkip_WhenConfigHasPlaceholderOrMissingPassword()
+    {
+        var dbName = $"identity-skip-{Guid.NewGuid()}";
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<IdentityDbContext>(o => o.UseInMemoryDatabase(dbName));
+        services.AddIdentityCore<ApplicationUser>()
+            .AddRoles<ApplicationRole>()
+            .AddEntityFrameworkStores<IdentityDbContext>();
+
+        await using var provider = services.BuildServiceProvider();
+
+        var placeholderConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["InitialProvisioning:SuperAdmin:Email"] = "platform.owner@miah-test.so",
+                ["InitialProvisioning:SuperAdmin:Password"] = "REPLACE_WITH_STRONG_PASSWORD"
+            })
+            .Build();
+
+        await IdentitySeeder.ProvisionSuperAdminOnStartupAsync(provider, placeholderConfig);
+
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        (await db.Users.IgnoreQueryFilters().CountAsync()).Should().Be(0);
     }
 }
