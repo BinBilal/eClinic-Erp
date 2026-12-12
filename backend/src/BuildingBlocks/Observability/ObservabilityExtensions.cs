@@ -27,7 +27,7 @@ public static class ObservabilityExtensions
             var correlationId = context.Request.Headers[HeaderName].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
             context.TraceIdentifier = correlationId;
             context.Response.Headers[HeaderName] = correlationId;
-            await next();
+            await next(context);
         });
     }
 }

@@ -73,7 +73,7 @@ public sealed class CleanArchitectureBoundaryTests
     [Fact]
     public void PurchasingManagement_ShouldOwnSupplier_AndCustomerManagementShouldNotDuplicateIt()
     {
-        typeof(Supplier).Assembly.Should().Be(typeof(PurchaseOrder).Assembly);
+        typeof(Supplier).Assembly.Should().BeSameAs(typeof(PurchaseOrder).Assembly);
         typeof(Customer).Assembly.GetTypes().Select(t => t.Name).Should().NotContain("Supplier");
     }
 }
