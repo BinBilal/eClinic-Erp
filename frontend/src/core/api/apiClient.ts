@@ -32,7 +32,7 @@ export function getApiBaseUrl(): string {
     (globalThis as unknown as { __ECLINIC_TEST_API_BASE_URL__?: string })
       ?.__ECLINIC_TEST_API_BASE_URL__ ??
     '';
-  return envBase.replace(/\/+$/, '');
+  return envBase.trim().replace(/\/+$/, '');
 }
 
 const memoryStorage = new Map<string, string>();

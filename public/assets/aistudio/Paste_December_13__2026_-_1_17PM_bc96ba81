@@ -1,0 +1,326 @@
+PS D:\MiahProjects\eClinic-Erp\backend> dotnet build eClinic.sln
+>> dotnet test eClinic.sln
+Restore complete (6.3s)
+  SharedKernel net10.0 succeeded (3.0s) → src\BuildingBlocks\SharedKernel\bin\Debug\net10.0\eClinic.SharedKernel.dll
+  SharedContracts net10.0 succeeded (4.2s) → src\BuildingBlocks\SharedContracts\bin\Debug\net10.0\eClinic.SharedContracts.dll
+  Observability net10.0 succeeded (10.4s) → src\BuildingBlocks\Observability\bin\Debug\net10.0\eClinic.Observability.dll
+  Common net10.0 succeeded (9.9s) → src\BuildingBlocks\Common\bin\Debug\net10.0\eClinic.Common.dll
+  PharmaceuticalManagement.Contracts net10.0 succeeded (2.9s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Contracts\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Contracts.dll
+  NotificationManagement.Contracts net10.0 succeeded (2.4s) → src\Services\NotificationManagement\NotificationManagement.Contracts\bin\Debug\net10.0\eClinic.NotificationManagement.Contracts.dll
+  LaboratoryManagement.Contracts net10.0 succeeded (7.5s) → src\Services\LaboratoryManagement\LaboratoryManagement.Contracts\bin\Debug\net10.0\eClinic.LaboratoryManagement.Contracts.dll
+  AuditLogging.Contracts net10.0 succeeded (9.7s) → src\Services\AuditLogging\AuditLogging.Contracts\bin\Debug\net10.0\eClinic.AuditLogging.Contracts.dll
+  PharmacyManagement.Contracts net10.0 succeeded (3.7s) → src\Services\PharmacyManagement\PharmacyManagement.Contracts\bin\Debug\net10.0\eClinic.PharmacyManagement.Contracts.dll
+  CustomerManagement.Contracts net10.0 succeeded (8.0s) → src\Services\CustomerManagement\CustomerManagement.Contracts\bin\Debug\net10.0\eClinic.CustomerManagement.Contracts.dll
+  Identity.Contracts net10.0 succeeded (5.1s) → src\Services\Identity\Identity.Contracts\bin\Debug\net10.0\eClinic.Identity.Contracts.dll
+  InventoryManagement.Domain net10.0 succeeded (4.9s) → src\Services\InventoryManagement\InventoryManagement.Domain\bin\Debug\net10.0\eClinic.InventoryManagement.Domain.dll
+  NotificationManagement.Domain net10.0 succeeded (0.5s) → src\Services\NotificationManagement\NotificationManagement.Domain\bin\Debug\net10.0\eClinic.NotificationManagement.Domain.dll
+  FileManagement.Domain net10.0 succeeded (3.6s) → src\Services\FileManagement\FileManagement.Domain\bin\Debug\net10.0\eClinic.FileManagement.Domain.dll
+  PlatformAdministration.Contracts net10.0 succeeded (2.5s) → src\Services\PlatformAdministration\PlatformAdministration.Contracts\bin\Debug\net10.0\eClinic.PlatformAdministration.Contracts.dll
+  PlatformAdministration.Domain net10.0 succeeded (1.9s) → src\Services\PlatformAdministration\PlatformAdministration.Domain\bin\Debug\net10.0\eClinic.PlatformAdministration.Domain.dll
+  PharmaceuticalManagement.Domain net10.0 succeeded (0.1s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Domain\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Domain.dll
+  PurchasingManagement.Domain net10.0 succeeded (0.4s) → src\Services\PurchasingManagement\PurchasingManagement.Domain\bin\Debug\net10.0\eClinic.PurchasingManagement.Domain.dll
+  PlatformAdministration.Application net10.0 succeeded (0.3s) → src\Services\PlatformAdministration\PlatformAdministration.Application\bin\Debug\net10.0\eClinic.PlatformAdministration.Application.dll
+  ProductManagement.Domain net10.0 succeeded (2.0s) → src\Services\ProductManagement\ProductManagement.Domain\bin\Debug\net10.0\eClinic.ProductManagement.Domain.dll
+  PharmacyManagement.Domain net10.0 succeeded (2.4s) → src\Services\PharmacyManagement\PharmacyManagement.Domain\bin\Debug\net10.0\eClinic.PharmacyManagement.Domain.dll
+  FinanceManagement.Contracts net10.0 succeeded (3.8s) → src\Services\FinanceManagement\FinanceManagement.Contracts\bin\Debug\net10.0\eClinic.FinanceManagement.Contracts.dll
+  FinanceManagement.Domain net10.0 succeeded (3.1s) → src\Services\FinanceManagement\FinanceManagement.Domain\bin\Debug\net10.0\eClinic.FinanceManagement.Domain.dll
+  Identity.Domain net10.0 succeeded (1.0s) → src\Services\Identity\Identity.Domain\bin\Debug\net10.0\eClinic.Identity.Domain.dll
+  PurchasingManagement.Contracts net10.0 succeeded (1.3s) → src\Services\PurchasingManagement\PurchasingManagement.Contracts\bin\Debug\net10.0\eClinic.PurchasingManagement.Contracts.dll
+  InventoryManagement.Contracts net10.0 succeeded (2.2s) → src\Services\InventoryManagement\InventoryManagement.Contracts\bin\Debug\net10.0\eClinic.InventoryManagement.Contracts.dll
+  ReportingManagement.Contracts net10.0 succeeded (1.6s) → src\Services\ReportingManagement\ReportingManagement.Contracts\bin\Debug\net10.0\eClinic.ReportingManagement.Contracts.dll
+  LaboratoryManagement.Domain net10.0 succeeded (4.8s) → src\Services\LaboratoryManagement\LaboratoryManagement.Domain\bin\Debug\net10.0\eClinic.LaboratoryManagement.Domain.dll
+  ServiceDefaults net10.0 succeeded (2.7s) → src\BuildingBlocks\ServiceDefaults\bin\Debug\net10.0\eClinic.ServiceDefaults.dll
+  ProductManagement.Contracts net10.0 succeeded (2.4s) → src\Services\ProductManagement\ProductManagement.Contracts\bin\Debug\net10.0\eClinic.ProductManagement.Contracts.dll
+  FileManagement.Contracts net10.0 succeeded (4.6s) → src\Services\FileManagement\FileManagement.Contracts\bin\Debug\net10.0\eClinic.FileManagement.Contracts.dll
+  PharmaceuticalManagement.Application net10.0 succeeded (1.6s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Application\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Application.dll
+  ReportingManagement.Domain net10.0 succeeded (4.6s) → src\Services\ReportingManagement\ReportingManagement.Domain\bin\Debug\net10.0\eClinic.ReportingManagement.Domain.dll
+  TenantManagement.Domain net10.0 succeeded (4.1s) → src\Services\TenantManagement\TenantManagement.Domain\bin\Debug\net10.0\eClinic.TenantManagement.Domain.dll
+  TenantManagement.Contracts net10.0 succeeded (2.2s) → src\Services\TenantManagement\TenantManagement.Contracts\bin\Debug\net10.0\eClinic.TenantManagement.Contracts.dll
+  PurchasingManagement.Application net10.0 succeeded (2.0s) → src\Services\PurchasingManagement\PurchasingManagement.Application\bin\Debug\net10.0\eClinic.PurchasingManagement.Application.dll
+  SalesManagement.Domain net10.0 succeeded (3.4s) → src\Services\SalesManagement\SalesManagement.Domain\bin\Debug\net10.0\eClinic.SalesManagement.Domain.dll
+  CustomerManagement.Domain net10.0 succeeded (2.1s) → src\Services\CustomerManagement\CustomerManagement.Domain\bin\Debug\net10.0\eClinic.CustomerManagement.Domain.dll
+  NotificationManagement.Application net10.0 succeeded (3.3s) → src\Services\NotificationManagement\NotificationManagement.Application\bin\Debug\net10.0\eClinic.NotificationManagement.Application.dll
+  ProductManagement.Application net10.0 succeeded (1.7s) → src\Services\ProductManagement\ProductManagement.Application\bin\Debug\net10.0\eClinic.ProductManagement.Application.dll
+  TenantManagement.Application net10.0 succeeded (3.4s) → src\Services\TenantManagement\TenantManagement.Application\bin\Debug\net10.0\eClinic.TenantManagement.Application.dll
+  AuditLogging.Domain net10.0 succeeded (3.3s) → src\Services\AuditLogging\AuditLogging.Domain\bin\Debug\net10.0\eClinic.AuditLogging.Domain.dll
+  TenantManagement.Infrastructure net10.0 succeeded (1.6s) → src\Services\TenantManagement\TenantManagement.Infrastructure\bin\Debug\net10.0\eClinic.TenantManagement.Infrastructure.dll
+  ReportingManagement.Application net10.0 succeeded (4.3s) → src\Services\ReportingManagement\ReportingManagement.Application\bin\Debug\net10.0\eClinic.ReportingManagement.Application.dll
+  LaboratoryManagement.Application net10.0 succeeded (6.2s) → src\Services\LaboratoryManagement\LaboratoryManagement.Application\bin\Debug\net10.0\eClinic.LaboratoryManagement.Application.dll
+  SalesManagement.Contracts net10.0 succeeded (3.9s) → src\Services\SalesManagement\SalesManagement.Contracts\bin\Debug\net10.0\eClinic.SalesManagement.Contracts.dll
+  PlatformAdministration.Infrastructure net10.0 succeeded (6.4s) → src\Services\PlatformAdministration\PlatformAdministration.Infrastructure\bin\Debug\net10.0\eClinic.PlatformAdministration.Infrastructure.dll
+  ProductManagement.Infrastructure net10.0 succeeded (5.6s) → src\Services\ProductManagement\ProductManagement.Infrastructure\bin\Debug\net10.0\eClinic.ProductManagement.Infrastructure.dll
+  PharmacyManagement.Application net10.0 succeeded (1.3s) → src\Services\PharmacyManagement\PharmacyManagement.Application\bin\Debug\net10.0\eClinic.PharmacyManagement.Application.dll
+  FileManagement.Application net10.0 succeeded (3.1s) → src\Services\FileManagement\FileManagement.Application\bin\Debug\net10.0\eClinic.FileManagement.Application.dll
+  PharmaceuticalManagement.Infrastructure net10.0 succeeded (3.6s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Infrastructure\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Infrastructure.dll
+  SalesManagement.Application net10.0 succeeded (4.2s) → src\Services\SalesManagement\SalesManagement.Application\bin\Debug\net10.0\eClinic.SalesManagement.Application.dll
+  InventoryManagement.Application net10.0 succeeded (3.5s) → src\Services\InventoryManagement\InventoryManagement.Application\bin\Debug\net10.0\eClinic.InventoryManagement.Application.dll
+  ReportingManagement.Infrastructure net10.0 succeeded (4.2s) → src\Services\ReportingManagement\ReportingManagement.Infrastructure\bin\Debug\net10.0\eClinic.ReportingManagement.Infrastructure.dll
+  AuditLogging.Application net10.0 succeeded (4.5s) → src\Services\AuditLogging\AuditLogging.Application\bin\Debug\net10.0\eClinic.AuditLogging.Application.dll
+  FinanceManagement.Application net10.0 succeeded (2.7s) → src\Services\FinanceManagement\FinanceManagement.Application\bin\Debug\net10.0\eClinic.FinanceManagement.Application.dll
+  InventoryManagement.Infrastructure net10.0 succeeded (9.3s) → src\Services\InventoryManagement\InventoryManagement.Infrastructure\bin\Debug\net10.0\eClinic.InventoryManagement.Infrastructure.dll
+  LaboratoryManagement.Infrastructure net10.0 succeeded (4.9s) → src\Services\LaboratoryManagement\LaboratoryManagement.Infrastructure\bin\Debug\net10.0\eClinic.LaboratoryManagement.Infrastructure.dll
+  PharmaceuticalManagement.Api net10.0 succeeded (2.6s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Api\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Api.dll
+  ProductManagement.Api net10.0 succeeded (3.8s) → src\Services\ProductManagement\ProductManagement.Api\bin\Debug\net10.0\eClinic.ProductManagement.Api.dll
+  PlatformAdministration.Api net10.0 succeeded (4.9s) → src\Services\PlatformAdministration\PlatformAdministration.Api\bin\Debug\net10.0\eClinic.PlatformAdministration.Api.dll
+  ApiGateway net10.0 succeeded (8.3s) → src\Gateway\ApiGateway\bin\Debug\net10.0\eClinic.ApiGateway.dll
+  AuditLogging.Infrastructure net10.0 succeeded (3.9s) → src\Services\AuditLogging\AuditLogging.Infrastructure\bin\Debug\net10.0\eClinic.AuditLogging.Infrastructure.dll
+  PurchasingManagement.Infrastructure net10.0 succeeded (4.0s) → src\Services\PurchasingManagement\PurchasingManagement.Infrastructure\bin\Debug\net10.0\eClinic.PurchasingManagement.Infrastructure.dll
+  FinanceManagement.Infrastructure net10.0 succeeded (3.8s) → src\Services\FinanceManagement\FinanceManagement.Infrastructure\bin\Debug\net10.0\eClinic.FinanceManagement.Infrastructure.dll
+  PharmacyManagement.Infrastructure net10.0 succeeded (3.5s) → src\Services\PharmacyManagement\PharmacyManagement.Infrastructure\bin\Debug\net10.0\eClinic.PharmacyManagement.Infrastructure.dll
+  NotificationManagement.Infrastructure net10.0 succeeded (3.4s) → src\Services\NotificationManagement\NotificationManagement.Infrastructure\bin\Debug\net10.0\eClinic.NotificationManagement.Infrastructure.dll
+  TenantManagement.Api net10.0 succeeded (6.3s) → src\Services\TenantManagement\TenantManagement.Api\bin\Debug\net10.0\eClinic.TenantManagement.Api.dll
+  ReportingManagement.Api net10.0 succeeded (4.4s) → src\Services\ReportingManagement\ReportingManagement.Api\bin\Debug\net10.0\eClinic.ReportingManagement.Api.dll
+  LaboratoryManagement.Api net10.0 succeeded (15.0s) → src\Services\LaboratoryManagement\LaboratoryManagement.Api\bin\Debug\net10.0\eClinic.LaboratoryManagement.Api.dll
+  PharmacyManagement.Api net10.0 succeeded (4.4s) → src\Services\PharmacyManagement\PharmacyManagement.Api\bin\Debug\net10.0\eClinic.PharmacyManagement.Api.dll
+  PurchasingManagement.Api net10.0 succeeded (4.5s) → src\Services\PurchasingManagement\PurchasingManagement.Api\bin\Debug\net10.0\eClinic.PurchasingManagement.Api.dll
+  FinanceManagement.Api net10.0 succeeded (4.3s) → src\Services\FinanceManagement\FinanceManagement.Api\bin\Debug\net10.0\eClinic.FinanceManagement.Api.dll
+  NotificationManagement.Api net10.0 succeeded (4.7s) → src\Services\NotificationManagement\NotificationManagement.Api\bin\Debug\net10.0\eClinic.NotificationManagement.Api.dll
+  InventoryManagement.Api net10.0 succeeded (5.1s) → src\Services\InventoryManagement\InventoryManagement.Api\bin\Debug\net10.0\eClinic.InventoryManagement.Api.dll
+  AuditLogging.Api net10.0 succeeded (3.6s) → src\Services\AuditLogging\AuditLogging.Api\bin\Debug\net10.0\eClinic.AuditLogging.Api.dll
+  SalesManagement.Infrastructure net10.0 succeeded (1.1s) → src\Services\SalesManagement\SalesManagement.Infrastructure\bin\Debug\net10.0\eClinic.SalesManagement.Infrastructure.dll
+  SalesManagement.Api net10.0 succeeded (1.4s) → src\Services\SalesManagement\SalesManagement.Api\bin\Debug\net10.0\eClinic.SalesManagement.Api.dll
+  CustomerManagement.Application net10.0 succeeded (0.9s) → src\Services\CustomerManagement\CustomerManagement.Application\bin\Debug\net10.0\eClinic.CustomerManagement.Application.dll
+  Identity.Application net10.0 succeeded (3.1s) → src\Services\Identity\Identity.Application\bin\Debug\net10.0\eClinic.Identity.Application.dll
+  FileManagement.Infrastructure net10.0 succeeded (1.9s) → src\Services\FileManagement\FileManagement.Infrastructure\bin\Debug\net10.0\eClinic.FileManagement.Infrastructure.dll
+  CustomerManagement.Infrastructure net10.0 succeeded (1.4s) → src\Services\CustomerManagement\CustomerManagement.Infrastructure\bin\Debug\net10.0\eClinic.CustomerManagement.Infrastructure.dll
+  FileManagement.Api net10.0 succeeded (1.8s) → src\Services\FileManagement\FileManagement.Api\bin\Debug\net10.0\eClinic.FileManagement.Api.dll
+  Identity.Infrastructure net10.0 succeeded (1.7s) → src\Services\Identity\Identity.Infrastructure\bin\Debug\net10.0\eClinic.Identity.Infrastructure.dll
+  CustomerManagement.Api net10.0 succeeded (1.8s) → src\Services\CustomerManagement\CustomerManagement.Api\bin\Debug\net10.0\eClinic.CustomerManagement.Api.dll
+  eClinic.ArchitectureTests net10.0 succeeded (4.2s) → tests\eClinic.ArchitectureTests\bin\Debug\net10.0\eClinic.ArchitectureTests.dll
+  Identity.Api net10.0 succeeded (2.7s) → src\Services\Identity\Identity.Api\bin\Debug\net10.0\eClinic.Identity.Api.dll
+  eClinic.UnitTests net10.0 succeeded (1.9s) → tests\eClinic.UnitTests\bin\Debug\net10.0\eClinic.UnitTests.dll
+  eClinic.FunctionalTests net10.0 succeeded (2.0s) → tests\eClinic.FunctionalTests\bin\Debug\net10.0\eClinic.FunctionalTests.dll
+  eClinic.IntegrationTests net10.0 succeeded (1.8s) → tests\eClinic.IntegrationTests\bin\Debug\net10.0\eClinic.IntegrationTests.dll
+
+Build succeeded in 89.1s
+Restore complete (9.6s)
+  SharedContracts net10.0 succeeded (0.8s) → src\BuildingBlocks\SharedContracts\bin\Debug\net10.0\eClinic.SharedContracts.dll
+  Common net10.0 succeeded (2.7s) → src\BuildingBlocks\Common\bin\Debug\net10.0\eClinic.Common.dll
+  AuditLogging.Contracts net10.0 succeeded (0.4s) → src\Services\AuditLogging\AuditLogging.Contracts\bin\Debug\net10.0\eClinic.AuditLogging.Contracts.dll
+  Identity.Contracts net10.0 succeeded (0.8s) → src\Services\Identity\Identity.Contracts\bin\Debug\net10.0\eClinic.Identity.Contracts.dll
+  InventoryManagement.Contracts net10.0 succeeded (0.6s) → src\Services\InventoryManagement\InventoryManagement.Contracts\bin\Debug\net10.0\eClinic.InventoryManagement.Contracts.dll
+  NotificationManagement.Contracts net10.0 succeeded (0.5s) → src\Services\NotificationManagement\NotificationManagement.Contracts\bin\Debug\net10.0\eClinic.NotificationManagement.Contracts.dll
+  PurchasingManagement.Contracts net10.0 succeeded (0.5s) → src\Services\PurchasingManagement\PurchasingManagement.Contracts\bin\Debug\net10.0\eClinic.PurchasingManagement.Contracts.dll
+  SharedKernel net10.0 succeeded (3.3s) → src\BuildingBlocks\SharedKernel\bin\Debug\net10.0\eClinic.SharedKernel.dll
+  Observability net10.0 succeeded (3.8s) → src\BuildingBlocks\Observability\bin\Debug\net10.0\eClinic.Observability.dll
+  LaboratoryManagement.Contracts net10.0 succeeded (1.3s) → src\Services\LaboratoryManagement\LaboratoryManagement.Contracts\bin\Debug\net10.0\eClinic.LaboratoryManagement.Contracts.dll
+  FileManagement.Domain net10.0 succeeded (0.8s) → src\Services\FileManagement\FileManagement.Domain\bin\Debug\net10.0\eClinic.FileManagement.Domain.dll
+  PharmacyManagement.Domain net10.0 succeeded (0.6s) → src\Services\PharmacyManagement\PharmacyManagement.Domain\bin\Debug\net10.0\eClinic.PharmacyManagement.Domain.dll
+  AuditLogging.Domain net10.0 succeeded (0.5s) → src\Services\AuditLogging\AuditLogging.Domain\bin\Debug\net10.0\eClinic.AuditLogging.Domain.dll
+  ReportingManagement.Domain net10.0 succeeded (0.8s) → src\Services\ReportingManagement\ReportingManagement.Domain\bin\Debug\net10.0\eClinic.ReportingManagement.Domain.dll
+  FinanceManagement.Domain net10.0 succeeded (0.7s) → src\Services\FinanceManagement\FinanceManagement.Domain\bin\Debug\net10.0\eClinic.FinanceManagement.Domain.dll
+  ProductManagement.Domain net10.0 succeeded (0.2s) → src\Services\ProductManagement\ProductManagement.Domain\bin\Debug\net10.0\eClinic.ProductManagement.Domain.dll
+  NotificationManagement.Domain net10.0 succeeded (0.3s) → src\Services\NotificationManagement\NotificationManagement.Domain\bin\Debug\net10.0\eClinic.NotificationManagement.Domain.dll
+  SalesManagement.Domain net10.0 succeeded (0.2s) → src\Services\SalesManagement\SalesManagement.Domain\bin\Debug\net10.0\eClinic.SalesManagement.Domain.dll
+  FileManagement.Contracts net10.0 succeeded (0.8s) → src\Services\FileManagement\FileManagement.Contracts\bin\Debug\net10.0\eClinic.FileManagement.Contracts.dll
+  LaboratoryManagement.Domain net10.0 succeeded (0.8s) → src\Services\LaboratoryManagement\LaboratoryManagement.Domain\bin\Debug\net10.0\eClinic.LaboratoryManagement.Domain.dll
+  PurchasingManagement.Domain net10.0 succeeded (0.7s) → src\Services\PurchasingManagement\PurchasingManagement.Domain\bin\Debug\net10.0\eClinic.PurchasingManagement.Domain.dll
+  FinanceManagement.Contracts net10.0 succeeded (0.9s) → src\Services\FinanceManagement\FinanceManagement.Contracts\bin\Debug\net10.0\eClinic.FinanceManagement.Contracts.dll
+  CustomerManagement.Domain net10.0 succeeded (0.2s) → src\Services\CustomerManagement\CustomerManagement.Domain\bin\Debug\net10.0\eClinic.CustomerManagement.Domain.dll
+  PharmaceuticalManagement.Domain net10.0 succeeded (0.2s) → src\Services\PharmaceuticalManagement\PharmaceuticalManagement.Domain\bin\Debug\net10.0\eClinic.PharmaceuticalManagement.Domain.dll
+  CustomerManagement.Contracts net10.0 succeeded (0.3s) → src\Services\CustomerManagement\CustomerManagement.Contracts\bin\Debug\net10.0\eClinic.CustomerManagement.Contracts.dll
+  InventoryManagement.Domain net10.0 succeeded (0.3s) → src\Services\InventoryManagement\InventoryManagement.Domain\bin\Debug\net10.0\eClinic.InventoryManagement.Domain.dll
+  Identity.Domain net10.0 succeeded (0.4s) → src\Services\Identity\Identity.Domain\bin\Debug\net10.0\eClinic.Identity.Domain.dll
+  ProductManagement.Contracts net10.0 succeeded (0.3s) → src\Services\ProductManagement\ProductManagement.Contracts\bin\Debug\net10.0\eClinic.ProductManagement.Contracts.dll
+  FinanceManagement.Application net10.0 succeeded (0.2s) → src\Services\FinanceManagement\FinanceManagement.Application\bin\Debug\net10.0\eClinic.FinanceManagement.Application.dll
+  NotificationManagement.Application net10.0 succeeded (0.5s) → src\Services\NotificationManagement\NotificationManagement.Application\bin\Debug\net10.0\eClinic.NotificationManagement.Application.dll
+  SalesManagement.Contracts net10.0 succeeded (0.3s) → src\Services\SalesManagement\SalesManagement.Contracts\bin\Debug\net10.0\eClinic.SalesManagement.Contracts.dll
+  PurchasingManagement.Application net10.0 succeeded (0.2s) → src\Services\PurchasingManagement\PurchasingManagement.Application\bin\Debug\net10.0\eClinic.PurchasingManagement.Application.dll
+  PlatformAdministration.Contracts net10.0 succeeded (0.3s) → src\Services\PlatformAdministration\PlatformAdministration.Contracts\bin\Debug\net10.0\eClinic.PlatformAdministration.Contracts.dll
+  LaboratoryManagement.Application net10.0 succeeded (0.2s) → src\Services\LaboratoryManagement\LaboratoryManagement.Application\bin\Debug\net10.0\eClinic.LaboratoryManagement.Application.dll
+  InventoryManagement.Application net10.0 succeeded (0.1s) → src\Services\InventoryManagement\InventoryManagement.Application\bin\Debug\net10.0\eClinic.InventoryManagement.Application.dll
+  AuditLogging.Application net10.0 succeeded (0.1s) → src\Services\AuditLogging\AuditLogging.Application\bin\Debug\net10.0\eClinic.AuditLogging.Application.dll
+  TenantManagement.Domain net10.0 succeeded (0.5s) → src\Services\TenantManagement\TenantManagement.Domain\bin\Debug\net10.0\eClinic.TenantManagement.Domain.dll
+  Identity.Application net10.0 succeeded (0.2s) → src\Services\Identity\Identity.Application\bin\Debug\net10.0\eClinic.Identity.Application.dll
+  FileManagement.Application net10.0 succeeded (0.3s) → src\Services\FileManagement\FileManagement.Application\bin\Debug\net10.0\eClinic.FileManagement.Application.dll
+  TenantManagement.Contracts net10.0 succeeded (0.2s) → src\Services\TenantManagement\TenantManagement.Contracts\bin\Debug\net10.0\eClinic.TenantManagement.Contracts.dll
+  ProductManagement.Application net10.0 succeeded (0.2s) → src\Services\ProductManagement\ProductManagement.Application\bin\Debug\net10.0\eClinic.ProductManagement.Application.dll
+  PlatformAdministration.Domain net10.0 succeeded (0.2s) → src\Services\PlatformAdministration\PlatformAdministration.Domain\bin\Debug\net10.0\eClinic.PlatformAdministration.Domain.dll
+  ServiceDefaults net10.0 succeeded (0.3s) → src\BuildingBlocks\ServiceDefaults\bin\Debug\net10.0\eClinic.ServiceDefaults.dll
+  SalesManagement.Application net10.0 succeeded (0.7s) → src\Services\SalesManagement\SalesManagement.Application\bin\Debug\net10.0\eClinic.SalesManagement.Application.dll
+  CustomerManagement.Application net10.0 succeeded (1.5s) → src\Services\CustomerManagement\CustomerManagement.Application\bin\Debug\net10.0\eClinic.CustomerManagement.Application.dll
+  ReportingManagement.Contracts net10.0 succeeded (1.2s) → src\Services\ReportingManagement\ReportingManagement.Contracts\bin\Debug\net10.0\eClinic.ReportingManagement.Contracts.dll
+  TenantManagement.Application net10.0 succeeded (0.8s) → src\Services\TenantManagement\TenantManagement.Application\bin\Debug\net10.0\eClinic.TenantManagement.Application.dll
+  FileManagement.Infrastructure net10.0 succeeded (1.3s) → src\Services\FileManagement\FileManagement.Infrastructure\bin\Debug\net10.0\eClinic.FileManagement.Infrastructure.dll
+  PlatformAdministration.Application net10.0 succeeded (0.1s) → src\Services\PlatformAdministration\PlatformAdministration.Application\bin\Debug\net10.0\eClinic.PlatformAdministration.Application.dll
+  InventoryManagement.Infrastructure net10.0 succeeded (0.7s) → src\Services\InventoryManagement\InventoryManagement.Infrastructure\bin\Debug\net10.0\eClinic.InventoryManagement.Infrastructure.dll
+  ProductManagement.Infrastructure net10.0 succeeded (0.2s) → src\Services\ProductManagement\ProductManagement.Infrastructure\bin\Debug\net10.0\eClinic.ProductManagement.Infrastructure.dll
+  FinanceManagement.Infrastructure net10.0 succeeded (0.3s) → src\Services\FinanceManagement\FinanceManagement.Infrastructure\bin\Debug\net10.0\eClinic.FinanceManagement.Infrastructure.dll
+  TenantManagement.Infrastructure net10.0 succeeded (0.4s) → src\Services\TenantManagement\TenantManagement.Infrastructure\bin\Debug\net10.0\eClinic.TenantManagement.Infrastructure.dll
+  NotificationManagement.Infrastructure net10.0 succeeded (0.9s) → src\Services\NotificationManagement\NotificationManagement.Infrastructure\bin\Debug\net10.0\eClinic.NotificationManagement.Infrastructure.dll
+  SalesManagement.Infrastructure net10.0 succeeded (0.5s) → src\Services\SalesManagement\SalesManagement.Infrastructure\bin\Debug\net10.0\eClinic.SalesManagement.Infrastructure.dll
+  LaboratoryManagement.Infrastructure net10.0 succeeded (0.8s) → src\Services\LaboratoryManagement\LaboratoryManagement.Infrastructure\bin\Debug\net10.0\eClinic.LaboratoryManagement.Infrastructure.dll
+  AuditLogging.Infrastructure net10.0 succeeded (0.3s) → src\Services\AuditLogging\AuditLogging.Infrastructure\bin\Debug\net10.0\eClinic.AuditLogging.Infrastructure.dll
+  PurchasingManagement.Infrastructure net10.0 succeeded (0.2s) → src\Services\PurchasingManagement\PurchasingManagement.Infrastructure\bin\Debug\net10.0\eClinic.PurchasingManagement.Infrastructure.dll
+  PlatformAdministration.Infrastructure net10.0 succeeded (0.5s) → src\Services\PlatformAdministration\PlatformAdministration.Infrastructure\bin\Debug\net10.0\eClinic.PlatformAdministration.Infrastructure.dll
+  FileManagement.Api net10.0 succeeded (0.8s) → src\Services\FileManagement\FileManagement.Api\bin\Debug\net10.0\eClinic.FileManagement.Api.dll
+  ReportingManagement.Application net10.0 succeeded (0.3s) → src\Services\ReportingManagement\ReportingManagement.Application\bin\Debug\net10.0\eClinic.ReportingManagement.Application.dll
+  ReportingManagement.Infrastructure net10.0 succeeded (0.5s) → src\Services\ReportingManagement\ReportingManagement.Infrastructure\bin\Debug\net10.0\eClinic.ReportingManagement.Infrastructure.dll
+  CustomerManagement.Infrastructure net10.0 succeeded (0.5s) → src\Services\CustomerManagement\CustomerManagement.Infrastructure\bin\Debug\net10.0\eClinic.CustomerManagement.Infrastructure.dll
+  TenantManagement.Api net10.0 succeeded (0.7s) → src\Services\TenantManagement\TenantManagement.Api\bin\Debug\net10.0\eClinic.TenantManagement.Api.dll
+  PlatformAdministration.Api net10.0 succeeded (0.5s) → src\Services\PlatformAdministration\PlatformAdministration.Api\bin\Debug\net10.0\eClinic.PlatformAdministration.Api.dll
+  Identity.Infrastructure net10.0 succeeded (0.4s) → src\Services\Identity\Identity.Infrastructure\bin\Debug\net10.0\eClinic.Identity.Infrastructure.dll
+  ReportingManagement.Api net10.0 succeeded (0.9s) → src\Services\ReportingManagement\ReportingManagement.Api\bin\Debug\net10.0\eClinic.ReportingManagement.Api.dll
+  LaboratoryManagement.Api net10.0 succeeded (2.2s) → src\Services\LaboratoryManagement\LaboratoryManagement.Api\bin\Debug\net10.0\eClinic.LaboratoryManagement.Api.dll
+  Identity.Api net10.0 succeeded (0.7s) → src\Services\Identity\Identity.Api\bin\Debug\net10.0\eClinic.Identity.Api.dll
+  eClinic.ArchitectureTests net10.0 succeeded (0.5s) → tests\eClinic.ArchitectureTests\bin\Debug\net10.0\eClinic.ArchitectureTests.dll
+  AuditLogging.Api net10.0 succeeded (0.6s) → src\Services\AuditLogging\AuditLogging.Api\bin\Debug\net10.0\eClinic.AuditLogging.Api.dll
+  SalesManagement.Api net10.0 succeeded (1.5s) → src\Services\SalesManagement\SalesManagement.Api\bin\Debug\net10.0\eClinic.SalesManagement.Api.dll
+  eClinic.FunctionalTests net10.0 succeeded (0.7s) → tests\eClinic.FunctionalTests\bin\Debug\net10.0\eClinic.FunctionalTests.dll
+[xUnit.net 00:00:00.01] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.12)
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.12)
+[xUnit.net 00:00:00.88]   Discovering: eClinic.ArchitectureTests
+[xUnit.net 00:00:01.89]   Discovered:  eClinic.ArchitectureTests
+[xUnit.net 00:00:01.95]   Starting:    eClinic.ArchitectureTests
+[xUnit.net 00:00:01.76]   Discovering: eClinic.FunctionalTests
+[xUnit.net 00:00:01.88]   Discovered:  eClinic.FunctionalTests
+[xUnit.net 00:00:01.95]   Starting:    eClinic.FunctionalTests
+[xUnit.net 00:00:03.00]   Finished:    eClinic.ArchitectureTests
+  eClinic.ArchitectureTests test net10.0 succeeded (8.4s)
+[13:15:49 INF] Application started. Press Ctrl+C to shut down.
+[13:15:49 INF] Hosting environment: Development
+[13:15:49 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\Identity\Identity.Api
+[13:15:51 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:15:51 INF] Application started. Press Ctrl+C to shut down.
+[13:15:51 INF] Hosting environment: Development
+[13:15:51 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\TenantManagement\TenantManagement.Api
+[13:15:51 INF] Request starting HTTP/1.1 GET http://localhost/health - null null
+[13:15:51 INF] Executing endpoint 'Health checks'
+[13:15:51 INF] Executed endpoint 'Health checks'
+[13:15:51 INF] Request finished HTTP/1.1 GET http://localhost/health - 200 null text/plain 35.7926ms
+[13:15:52 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:15:52 INF] Application started. Press Ctrl+C to shut down.
+[13:15:52 INF] Hosting environment: Development
+[13:15:52 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\PlatformAdministration\PlatformAdministration.Api
+[13:15:52 INF] Request starting HTTP/1.1 GET http://localhost/health - null null
+[13:15:52 INF] Executing endpoint 'Health checks'
+[13:15:52 INF] Executed endpoint 'Health checks'
+[13:15:52 INF] Request finished HTTP/1.1 GET http://localhost/health - 200 null text/plain 4.9568ms
+[13:15:52 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:15:52 INF] Application started. Press Ctrl+C to shut down.
+[13:15:52 INF] Hosting environment: Development
+[13:15:52 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\ReportingManagement\ReportingManagement.Api
+[13:15:52 INF] Request starting HTTP/1.1 GET http://localhost/health - null null
+[13:15:52 INF] Executing endpoint 'Health checks'
+[13:15:52 INF] Executed endpoint 'Health checks'
+[13:15:52 INF] Request finished HTTP/1.1 GET http://localhost/health - 200 null text/plain 3.0457ms
+[13:15:53 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:15:53 INF] Application started. Press Ctrl+C to shut down.
+[13:15:53 INF] Hosting environment: Development
+[13:15:53 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\AuditLogging\AuditLogging.Api
+[13:15:53 INF] Request starting HTTP/1.1 GET http://localhost/health - null null
+[13:15:53 INF] Executing endpoint 'Health checks'
+[13:15:53 INF] Executed endpoint 'Health checks'
+[13:15:53 INF] Request finished HTTP/1.1 GET http://localhost/health - 200 null text/plain 2.5061ms
+[13:15:53 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:15:53 INF] Application started. Press Ctrl+C to shut down.
+[13:15:53 INF] Hosting environment: Development
+[13:15:53 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\FileManagement\FileManagement.Api
+[13:15:53 INF] Request starting HTTP/1.1 GET http://localhost/health - null null
+[13:15:53 INF] Executing endpoint 'Health checks'
+[13:15:53 INF] Executed endpoint 'Health checks'
+[13:15:53 INF] Request finished HTTP/1.1 GET http://localhost/health - 200 null text/plain 5.1629ms
+[13:15:53 INF] Application is shutting down...
+[13:15:53 INF] Application is shutting down...
+[13:15:53 INF] Application is shutting down...
+[13:15:53 INF] Application is shutting down...
+[13:15:53 INF] Application is shutting down...
+[13:15:53 INF] Application is shutting down...
+[xUnit.net 00:00:16.34]   Finished:    eClinic.FunctionalTests
+  eClinic.FunctionalTests test net10.0 succeeded (21.1s)
+  eClinic.UnitTests net10.0 succeeded (1.2s) → tests\eClinic.UnitTests\bin\Debug\net10.0\eClinic.UnitTests.dll
+  eClinic.IntegrationTests net10.0 succeeded (1.0s) → tests\eClinic.IntegrationTests\bin\Debug\net10.0\eClinic.IntegrationTests.dll
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.12)
+[xUnit.net 00:00:00.27]   Discovering: eClinic.UnitTests
+[xUnit.net 00:00:00.38]   Discovered:  eClinic.UnitTests
+[xUnit.net 00:00:00.44]   Starting:    eClinic.UnitTests
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.12)
+[xUnit.net 00:00:02.10]   Discovering: eClinic.IntegrationTests
+[xUnit.net 00:00:02.23]   Discovered:  eClinic.IntegrationTests
+[xUnit.net 00:00:02.28]   Starting:    eClinic.IntegrationTests
+[xUnit.net 00:00:14.32]   Finished:    eClinic.UnitTests
+  eClinic.UnitTests test net10.0 succeeded (16.2s)
+[13:16:12 INF] Application started. Press Ctrl+C to shut down.
+[13:16:12 INF] Hosting environment: Development
+[13:16:12 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\Identity\Identity.Api
+[13:16:15 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:15 INF] Application started. Press Ctrl+C to shut down.
+[13:16:15 INF] Hosting environment: Development
+[13:16:15 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\TenantManagement\TenantManagement.Api
+[13:16:15 INF] Request starting HTTP/1.1 GET http://localhost/api/tenants - null null
+[13:16:15 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:15 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:15 INF] Request finished HTTP/1.1 GET http://localhost/api/tenants - 401 null null 27.3261ms
+[13:16:15 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:15 INF] Application started. Press Ctrl+C to shut down.
+[13:16:15 INF] Hosting environment: Development
+[13:16:15 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\SalesManagement\SalesManagement.Api
+[13:16:15 INF] Request starting HTTP/1.1 GET http://localhost/api/sales - null null
+[13:16:15 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:15 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:15 INF] Request finished HTTP/1.1 GET http://localhost/api/sales - 401 null null 3.1828ms
+[13:16:16 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:16 INF] Application started. Press Ctrl+C to shut down.
+[13:16:16 INF] Hosting environment: Development
+[13:16:16 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\LaboratoryManagement\LaboratoryManagement.Api
+[13:16:16 INF] Request starting HTTP/1.1 GET http://localhost/api/laboratory/tests - null null
+[13:16:16 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:16 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:16 INF] Request finished HTTP/1.1 GET http://localhost/api/laboratory/tests - 401 null null 3.7127ms
+[13:16:16 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:16 INF] Application started. Press Ctrl+C to shut down.
+[13:16:16 INF] Hosting environment: Development
+[13:16:16 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\ReportingManagement\ReportingManagement.Api
+[13:16:16 INF] Request starting HTTP/1.1 GET http://localhost/api/reports/summary - null null
+[13:16:16 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:16 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:16 INF] Request finished HTTP/1.1 GET http://localhost/api/reports/summary - 401 null null 4.1227ms
+[13:16:17 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:17 INF] Application started. Press Ctrl+C to shut down.
+[13:16:17 INF] Hosting environment: Development
+[13:16:17 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\AuditLogging\AuditLogging.Api
+[13:16:17 INF] Request starting HTTP/1.1 GET http://localhost/api/audit/recent - null null
+[13:16:17 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:17 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:17 INF] Request finished HTTP/1.1 GET http://localhost/api/audit/recent - 401 null null 2.7486ms
+[13:16:17 INF] User profile is available. Using 'C:\Users\binna\AppData\Local\ASP.NET\DataProtection-Keys' as key repository and Windows DPAPI to encrypt keys at rest.
+[13:16:17 INF] Application started. Press Ctrl+C to shut down.
+[13:16:17 INF] Hosting environment: Development
+[13:16:17 INF] Content root path: D:\MiahProjects\eClinic-Erp\backend\src\Services\FileManagement\FileManagement.Api
+[13:16:17 INF] Request starting HTTP/1.1 GET http://localhost/api/files - null null
+[13:16:17 INF] Authorization failed. These requirements were not met:
+DenyAnonymousAuthorizationRequirement: Requires an authenticated user.
+eClinic.ServiceDefaults.PermissionRequirement
+[13:16:17 INF] AuthenticationScheme: Bearer was challenged.
+[13:16:17 INF] Request finished HTTP/1.1 GET http://localhost/api/files - 401 null null 6.0282ms
+[13:16:17 INF] Request starting HTTP/1.1 POST http://localhost/api/audit/internal - null null
+[13:16:17 INF] Executing endpoint 'eClinic.AuditLogging.Api.Controllers.AuditController.RecordInternal (eClinic.AuditLogging.Api)'
+[13:16:17 INF] Route matched with {action = "RecordInternal", controller = "Audit"}. Executing controller action with signature System.Threading.Tasks.Task`1[Microsoft.AspNetCore.Mvc.IActionResult] RecordInternal(eClinic.SharedContracts.Events.AuditEventMessage, FluentValidation.IValidator`1[eClinic.SharedContracts.Events.AuditEventMessage], System.Threading.CancellationToken) on controller eClinic.AuditLogging.Api.Controllers.AuditController (eClinic.AuditLogging.Api).
+[13:16:17 INF] Authorization failed for the request at filter 'eClinic.ServiceDefaults.RequireInternalServiceKeyAttribute'.
+[13:16:17 INF] Executing ObjectResult, writing value of type 'Microsoft.AspNetCore.Mvc.ProblemDetails'.
+[13:16:17 INF] Executed action eClinic.AuditLogging.Api.Controllers.AuditController.RecordInternal (eClinic.AuditLogging.Api) in 25.2174ms
+[13:16:17 INF] Executed endpoint 'eClinic.AuditLogging.Api.Controllers.AuditController.RecordInternal (eClinic.AuditLogging.Api)'
+[13:16:17 INF] Request finished HTTP/1.1 POST http://localhost/api/audit/internal - 401 null application/problem+json; charset=utf-8 79.4195ms
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[13:16:17 INF] Application is shutting down...
+[xUnit.net 00:00:19.05]   Finished:    eClinic.IntegrationTests
+  eClinic.IntegrationTests test net10.0 succeeded (23.8s)
+
+Test summary: total: 46, failed: 0, succeeded: 46, skipped: 0, duration: 46.8s
+Build succeeded in 73.0s
+PS D:\MiahProjects\eClinic-Erp\backend> 
