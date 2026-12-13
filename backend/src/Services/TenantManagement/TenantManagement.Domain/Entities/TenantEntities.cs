@@ -5,6 +5,13 @@ namespace eClinic.TenantManagement.Domain.Entities;
 
 public class Tenant : AggregateRoot
 {
+    public Tenant() { }
+
+    public Tenant(Guid id)
+    {
+        if (id != Guid.Empty) Id = id;
+    }
+
     public string Code { get; set; } = string.Empty;
     public string BusinessName { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;

@@ -71,9 +71,20 @@ public sealed class RequirePermissionAttribute(string permission)
 /// with a valid server-assigned TenantId. Super Admin and un-tenanted callers are rejected with 403 Forbidden.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-public sealed class RequireTenantScopeAttribute(TenantType? requiredBusinessType = null)
-    : Attribute, IAuthorizationFilter
+public sealed class RequireTenantScopeAttribute : Attribute, IAuthorizationFilter
 {
+    private readonly TenantType? _requiredBusinessType;
+
+    public RequireTenantScopeAttribute()
+    {
+        _requiredBusinessType = null;
+    }
+
+    public RequireTenantScopeAttribute(TenantType requiredBusinessType)
+    {
+        _requiredBusinessType = requiredBusinessType;
+    }
+
     public void OnAuthorization(AuthorizationFilterContext context)
     {
         var tenantContext = context.HttpContext.RequestServices.GetRequiredService<ITenantContext>();
@@ -97,14 +108,14 @@ public sealed class RequireTenantScopeAttribute(TenantType? requiredBusinessType
             return;
         }
 
-        if (requiredBusinessType.HasValue &&
-            !string.Equals(tenantContext.TenantType, requiredBusinessType.Value.ToString(), StringComparison.OrdinalIgnoreCase))
+        if (_requiredBusinessType.HasValue &&
+            !string.Equals(tenantContext.TenantType, _requiredBusinessType.Value.ToString(), StringComparison.OrdinalIgnoreCase))
         {
             context.Result = new ObjectResult(new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "tenant.business_type_mismatch",
-                Detail = $"This module is restricted to {requiredBusinessType.Value} tenants."
+                Detail = $"This module is restricted to {_requiredBusinessType.Value} tenants."
             })
             {
                 StatusCode = StatusCodes.Status403Forbidden

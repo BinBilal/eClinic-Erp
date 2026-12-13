@@ -184,6 +184,7 @@ public sealed class FileStorageService(
 
         var physicalPath = ResolveConfinedPath(meta.StorageKey);
         meta.IsDeleted = true;
+        meta.DeletedAtUtc = DateTime.UtcNow;
         meta.UpdatedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 

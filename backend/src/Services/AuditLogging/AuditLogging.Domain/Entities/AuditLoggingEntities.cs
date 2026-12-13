@@ -2,7 +2,7 @@ using eClinic.SharedKernel.Primitives;
 
 namespace eClinic.AuditLogging.Domain.Entities;
 
-public class AuditTrailEntry : Entity
+public class AuditTrailEntry : Entity, ISoftDeletable
 {
     public Guid? TenantId { get; set; }
     public string Scope { get; set; } = "super_admin"; // super_admin | tenant | pharmacy | pharmaceutical
@@ -15,4 +15,6 @@ public class AuditTrailEntry : Entity
     public string ResourceId { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAtUtc { get; set; }
 }

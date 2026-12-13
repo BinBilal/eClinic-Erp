@@ -2,7 +2,7 @@ using eClinic.SharedKernel.Primitives;
 
 namespace eClinic.ReportingManagement.Domain.Entities;
 
-public class ReportExecutionLog : Entity
+public class ReportExecutionLog : Entity, ISoftDeletable
 {
     public Guid? TenantId { get; set; }
     public string Scope { get; set; } = string.Empty; // super_admin | pharmacy | pharmaceutical
@@ -12,4 +12,6 @@ public class ReportExecutionLog : Entity
     public Guid? RequestedByUserId { get; set; }
     public string RequestedByEmail { get; set; } = string.Empty;
     public DateTime ExecutedAtUtc { get; set; } = DateTime.UtcNow;
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAtUtc { get; set; }
 }

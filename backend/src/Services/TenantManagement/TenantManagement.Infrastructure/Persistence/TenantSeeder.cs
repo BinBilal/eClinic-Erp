@@ -128,9 +128,8 @@ public static class TenantSeeder
                 var defaultThreshold = spec.LowStockThresholdDefault
                     ?? (businessType == TenantType.Pharmacy ? 15 : 40);
 
-                tenant = new Tenant
+                tenant = new Tenant(tenantId)
                 {
-                    Id = tenantId,
                     Code = code,
                     BusinessName = spec.BusinessName.Trim(),
                     Slug = slug,

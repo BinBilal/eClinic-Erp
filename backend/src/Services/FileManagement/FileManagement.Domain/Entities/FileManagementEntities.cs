@@ -2,7 +2,7 @@ using eClinic.SharedKernel.Primitives;
 
 namespace eClinic.FileManagement.Domain.Entities;
 
-public class StoredFileMetadata : Entity
+public class StoredFileMetadata : Entity, ISoftDeletable
 {
     public Guid? TenantId { get; set; }
     public string Scope { get; set; } = string.Empty; // super_admin | pharmacy | pharmaceutical
@@ -14,4 +14,6 @@ public class StoredFileMetadata : Entity
     public string StorageKey { get; set; } = string.Empty;
     public Guid? UploadedByUserId { get; set; }
     public string UploadedByEmail { get; set; } = string.Empty;
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAtUtc { get; set; }
 }
