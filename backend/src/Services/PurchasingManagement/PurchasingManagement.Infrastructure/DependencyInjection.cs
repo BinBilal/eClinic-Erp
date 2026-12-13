@@ -77,7 +77,7 @@ public sealed class PurchasingService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderBy(s => s.Name).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<SupplierDto>(items.Select(MapSupplier).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<SupplierDto>(items.Select(MapSupplier).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<SupplierDto>> CreateSupplierAsync(CreateSupplierRequest request, CancellationToken ct = default)
@@ -143,7 +143,7 @@ public sealed class PurchasingService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(o => o.CreatedAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<PurchaseOrderDto>(items.Select(MapOrder).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<PurchaseOrderDto>(items.Select(MapOrder).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<PurchaseOrderDto>> GetOrderByIdAsync(Guid id, CancellationToken ct = default)

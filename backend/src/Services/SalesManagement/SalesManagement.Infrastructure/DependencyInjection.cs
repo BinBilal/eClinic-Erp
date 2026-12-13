@@ -145,7 +145,7 @@ public sealed class SalesService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(s => s.SaleDateUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<SaleInvoiceDto>(items.Select(Map).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<SaleInvoiceDto>(items.Select(Map).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<SaleInvoiceDto>> GetByIdAsync(Guid id, CancellationToken ct = default)

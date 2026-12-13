@@ -17,6 +17,15 @@ public sealed class IdentityDbContext : IdentityDbContext<ApplicationUser, Appli
         _tenantContext = tenantContext;
     }
 
+    private bool BypassTenantFilter =>
+        _tenantContext is null || !_tenantContext.IsAuthenticated || _tenantContext.IsSuperAdmin;
+
+    private bool HasTenantScope =>
+        _tenantContext is { IsAuthenticated: true, IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<Permission> Permissions => Set<Permission>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -33,29 +42,19 @@ public sealed class IdentityDbContext : IdentityDbContext<ApplicationUser, Appli
         // Fail-closed tenant-scoped filtering for authenticated non-SuperAdmin queries.
         // Authentication flows (Login/Refresh/Seed) explicitly use IgnoreQueryFilters() where needed.
         builder.Entity<ApplicationUser>().HasQueryFilter(u =>
-            _tenantContext == null || !_tenantContext.IsAuthenticated
-                ? true
-                : _tenantContext.IsSuperAdmin || (_tenantContext.TenantId.HasValue && u.TenantId == _tenantContext.TenantId.Value));
+            BypassTenantFilter || (HasTenantScope && u.TenantId == EffectiveTenantId));
 
         builder.Entity<ApplicationRole>().HasQueryFilter(r =>
-            _tenantContext == null || !_tenantContext.IsAuthenticated
-                ? true
-                : _tenantContext.IsSuperAdmin || r.IsSystemRole || (_tenantContext.TenantId.HasValue && r.TenantId == _tenantContext.TenantId.Value));
+            BypassTenantFilter || r.IsSystemRole || (HasTenantScope && r.TenantId == EffectiveTenantId));
 
         builder.Entity<UserSession>().HasQueryFilter(s =>
-            _tenantContext == null || !_tenantContext.IsAuthenticated
-                ? true
-                : _tenantContext.IsSuperAdmin || (_tenantContext.TenantId.HasValue && s.TenantId == _tenantContext.TenantId.Value));
+            BypassTenantFilter || (HasTenantScope && s.TenantId == EffectiveTenantId));
 
         builder.Entity<LoginHistory>().HasQueryFilter(l =>
-            _tenantContext == null || !_tenantContext.IsAuthenticated
-                ? true
-                : _tenantContext.IsSuperAdmin || (_tenantContext.TenantId.HasValue && l.TenantId == _tenantContext.TenantId.Value));
+            BypassTenantFilter || (HasTenantScope && l.TenantId == EffectiveTenantId));
 
         builder.Entity<SecurityEvent>().HasQueryFilter(e =>
-            _tenantContext == null || !_tenantContext.IsAuthenticated
-                ? true
-                : _tenantContext.IsSuperAdmin || (_tenantContext.TenantId.HasValue && e.TenantId == _tenantContext.TenantId.Value));
+            BypassTenantFilter || (HasTenantScope && e.TenantId == EffectiveTenantId));
     }
 }
 

@@ -84,7 +84,7 @@ public sealed class TenantIsolationTests
                 Category = "Antibiotics",
                 Unit = "Box",
                 CostPrice = 5m,
-                SellingPrice = 8m
+                SellPrice = 8m
             });
             await dbA.SaveChangesAsync();
         }

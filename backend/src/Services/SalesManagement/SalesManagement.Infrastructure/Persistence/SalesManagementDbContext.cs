@@ -18,6 +18,12 @@ public sealed class SalesManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool HasAuthorizedTenantScope =>
+        _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<SaleInvoice> SaleInvoices => Set<SaleInvoice>();
     public DbSet<SaleLineItem> SaleLineItems => Set<SaleLineItem>();
 
@@ -43,12 +49,7 @@ public sealed class SalesManagementDbContext : DbContext
             b.Ignore(x => x.BalanceDue);
             b.HasIndex(x => new { x.TenantId, x.InvoiceNumber }).IsUnique();
             b.HasIndex(x => new { x.TenantId, x.SaleDateUtc });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
 
         modelBuilder.Entity<SaleLineItem>(b =>

@@ -189,9 +189,9 @@ public sealed class TokenAndAuthSecurityTests
             UserId = user.Id,
             TenantId = tenantId,
             IpAddress = "127.0.0.1",
-            DeviceInfo = "POS",
+            UserAgent = "POS",
             IsRevoked = true,
-            RevokedAtUtc = DateTime.UtcNow
+            EndedAtUtc = DateTime.UtcNow
         };
         db.Users.Add(user);
         db.UserSessions.Add(session);

@@ -83,7 +83,7 @@ public sealed class LaboratoryService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(p => p.CreatedAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<LabPatientDto>(items.Select(MapPatient).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<LabPatientDto>(items.Select(MapPatient).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<LabPatientDto>> CreatePatientAsync(CreateLabPatientRequest request, CancellationToken ct = default)
@@ -136,7 +136,7 @@ public sealed class LaboratoryService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(t => t.CreatedAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<LabTestDto>(items.Select(MapTest).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<LabTestDto>(items.Select(MapTest).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<LabTestDto>> RegisterTestAsync(CreateLabTestRequest request, CancellationToken ct = default)

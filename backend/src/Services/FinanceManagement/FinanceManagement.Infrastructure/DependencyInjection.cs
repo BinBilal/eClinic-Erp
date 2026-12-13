@@ -102,7 +102,7 @@ public sealed class FinanceService(
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(e => e.ExpenseDate).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<ExpenseDto>(items.Select(MapExpense).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<ExpenseDto>(items.Select(MapExpense).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<ExpenseDto>> CreateExpenseAsync(CreateExpenseRequest request, CancellationToken ct = default)
@@ -169,7 +169,7 @@ public sealed class FinanceService(
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(e => e.OccurredAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<LedgerEntryDto>(items.Select(MapLedger).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<LedgerEntryDto>(items.Select(MapLedger).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<LedgerEntryDto>> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken ct = default)

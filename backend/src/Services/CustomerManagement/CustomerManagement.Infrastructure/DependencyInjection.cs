@@ -38,7 +38,7 @@ public sealed class CustomerService(
 
         var total = await query.CountAsync(ct);
         var items = await query.OrderBy(c => c.FullName).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Result.Success(new PagedResponse<CustomerDto>(items.Select(Map).ToList(), total, page, pageSize));
+        return Result.Success(new PagedResponse<CustomerDto>(items.Select(Map).ToList(), page, pageSize, total));
     }
 
     public async Task<Result<CustomerDto>> GetByIdAsync(Guid id, CancellationToken ct = default)

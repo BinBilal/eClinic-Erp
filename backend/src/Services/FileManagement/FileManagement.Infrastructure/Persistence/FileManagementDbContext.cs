@@ -17,6 +17,10 @@ public sealed class FileManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool IsSuperAdminScope => _tenantContext is { IsSuperAdmin: true };
+    private bool IsTenantScope => _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+    private Guid EffectiveTenantId => _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<StoredFileMetadata> StoredFiles => Set<StoredFileMetadata>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -41,10 +45,8 @@ public sealed class FileManagementDbContext : DbContext
             // SuperAdmin sees ONLY TenantId == null; Tenants see ONLY their TenantId; null context sees 0 rows.
             b.HasQueryFilter(e =>
                 !e.IsDeleted &&
-                _tenantContext != null &&
-                (_tenantContext.IsSuperAdmin
-                    ? e.TenantId == null
-                    : _tenantContext.TenantId.HasValue && e.TenantId == _tenantContext.TenantId.Value));
+                ((IsSuperAdminScope && e.TenantId == null) ||
+                 (IsTenantScope && e.TenantId == EffectiveTenantId)));
         });
     }
 

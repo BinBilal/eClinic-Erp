@@ -18,6 +18,12 @@ public sealed class CustomerManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool HasAuthorizedTenantScope =>
+        _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<CustomerBalanceTransaction> CustomerBalanceTransactions => Set<CustomerBalanceTransaction>();
 
@@ -40,12 +46,7 @@ public sealed class CustomerManagementDbContext : DbContext
             b.Property(x => x.CustomerType).HasMaxLength(60).IsRequired();
             b.Property(x => x.Phone).HasMaxLength(40).IsRequired();
             b.HasIndex(x => new { x.TenantId, x.FullName });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
 
         modelBuilder.Entity<CustomerBalanceTransaction>(b =>
@@ -56,12 +57,7 @@ public sealed class CustomerManagementDbContext : DbContext
                 .WithMany(c => c.Transactions)
                 .HasForeignKey(x => x.CustomerId)
                 .OnDelete(DeleteBehavior.Cascade);
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
     }
 

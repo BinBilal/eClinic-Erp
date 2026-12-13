@@ -324,7 +324,7 @@ public sealed class ReportingService(
                 r.Id, r.TenantId, r.Scope, r.ReportCode, r.ReportTitle, r.PeriodFilter, r.RequestedByEmail, r.ExecutedAtUtc))
             .ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<ReportExecutionLogDto>(items, total, page, pageSize));
+        return Result.Success(new PagedResponse<ReportExecutionLogDto>(items, page, pageSize, total));
     }
 
     private string ResolveScopeKey()

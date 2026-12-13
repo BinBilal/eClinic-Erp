@@ -258,9 +258,9 @@ public sealed class PlatformApplicationService(
 
         return Result.Success(new PagedResponse<BusinessApplicationDto>(
             items.Select(Map).ToList(),
-            total,
             page,
-            pageSize));
+            pageSize,
+            total));
     }
 
     public async Task<Result<BusinessApplicationDto>> GetByIdAsync(Guid id, CancellationToken ct = default)

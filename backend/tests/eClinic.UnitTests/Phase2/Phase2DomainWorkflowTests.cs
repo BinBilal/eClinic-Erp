@@ -213,6 +213,7 @@ public sealed class Phase2DomainWorkflowTests
             "Fadumo Ali",
             "MobileMoney",
             15m,
+            0m,
             "POS Sale",
             [new SaleLineItemRequest(Guid.NewGuid(), "Azithromycin 250mg", 3, 10m, 2m)]));
 

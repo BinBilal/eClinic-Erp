@@ -18,6 +18,12 @@ public sealed class PharmacyManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool HasAuthorizedTenantScope =>
+        _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<PharmacyProfile> PharmacyProfiles => Set<PharmacyProfile>();
     public DbSet<PharmacyBranch> PharmacyBranches => Set<PharmacyBranch>();
 
@@ -33,12 +39,7 @@ public sealed class PharmacyManagementDbContext : DbContext
             b.Property(x => x.LicenseNumber).HasMaxLength(80).IsRequired();
             b.Property(x => x.PharmacistInCharge).HasMaxLength(140).IsRequired();
             b.HasIndex(x => x.TenantId).IsUnique();
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
 
         modelBuilder.Entity<PharmacyBranch>(b =>
@@ -48,12 +49,7 @@ public sealed class PharmacyManagementDbContext : DbContext
             b.Property(x => x.BranchCode).HasMaxLength(32).IsRequired();
             b.Property(x => x.BranchName).HasMaxLength(150).IsRequired();
             b.HasIndex(x => new { x.TenantId, x.BranchCode }).IsUnique();
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
     }
 

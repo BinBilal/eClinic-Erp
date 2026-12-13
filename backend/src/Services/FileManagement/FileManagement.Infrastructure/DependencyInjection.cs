@@ -56,7 +56,7 @@ public sealed class FileStorageService(
                 f.ContentType, f.SizeBytes, f.Sha256Checksum, f.UploadedByEmail, f.CreatedAtUtc))
             .ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<StoredFileDto>(items, total, page, pageSize));
+        return Result.Success(new PagedResponse<StoredFileDto>(items, page, pageSize, total));
     }
 
     public async Task<Result<StoredFileDto>> UploadAsync(FileUploadInput input, CancellationToken ct = default)

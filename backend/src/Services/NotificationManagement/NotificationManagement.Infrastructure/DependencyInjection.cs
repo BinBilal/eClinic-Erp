@@ -39,7 +39,7 @@ public sealed class NotificationService(
                 n.Severity, n.Category, n.IsRead, n.ReadAtUtc, n.CreatedAtUtc))
             .ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<InAppNotificationDto>(items, total, page, pageSize));
+        return Result.Success(new PagedResponse<InAppNotificationDto>(items, page, pageSize, total));
     }
 
     public async Task<Result<int>> GetUnreadCountAsync(CancellationToken ct = default)

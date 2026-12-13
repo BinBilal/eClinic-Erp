@@ -90,9 +90,9 @@ public sealed class InventoryService(
 
         return Result.Success(new PagedResponse<InventoryBatchDto>(
             items.Select(b => MapBatch(b, today)).ToList(),
-            total,
             page,
-            pageSize));
+            pageSize,
+            total));
     }
 
     public async Task<Result<InventoryBatchDto>> AddBatchAsync(AddInventoryBatchRequest request, CancellationToken ct = default)
@@ -361,7 +361,7 @@ public sealed class InventoryService(
                 m.ReferenceNumber, m.Note, m.OccurredAtUtc))
             .ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<StockMovementDto>(items, total, page, pageSize));
+        return Result.Success(new PagedResponse<StockMovementDto>(items, page, pageSize, total));
     }
 
     private static InventoryBatchDto MapBatch(InventoryBatch b, DateOnly today)

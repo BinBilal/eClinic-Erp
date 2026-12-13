@@ -18,6 +18,12 @@ public sealed class FinanceManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool HasAuthorizedTenantScope =>
+        _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<ExpenseRecord> ExpenseRecords => Set<ExpenseRecord>();
     public DbSet<FinancialLedgerEntry> FinancialLedgerEntries => Set<FinancialLedgerEntry>();
 
@@ -40,12 +46,7 @@ public sealed class FinanceManagementDbContext : DbContext
             b.Property(x => x.Description).HasMaxLength(240).IsRequired();
             b.Property(x => x.ReferenceNumber).HasMaxLength(60).IsRequired();
             b.HasIndex(x => new { x.TenantId, x.ExpenseDate });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
 
         modelBuilder.Entity<FinancialLedgerEntry>(b =>
@@ -55,12 +56,7 @@ public sealed class FinanceManagementDbContext : DbContext
             b.Property(x => x.Counterparty).HasMaxLength(180);
             b.Property(x => x.ReferenceNumber).HasMaxLength(80).IsRequired();
             b.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
     }
 

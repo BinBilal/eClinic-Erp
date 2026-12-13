@@ -18,6 +18,12 @@ public sealed class InventoryManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool HasAuthorizedTenantScope =>
+        _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+
+    private Guid EffectiveTenantId =>
+        _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<InventoryBatch> InventoryBatches => Set<InventoryBatch>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
 
@@ -41,12 +47,7 @@ public sealed class InventoryManagementDbContext : DbContext
             b.Property(x => x.WarehouseLocation).HasMaxLength(100);
             b.HasIndex(x => new { x.TenantId, x.ProductId, x.BatchNumber }).IsUnique();
             b.HasIndex(x => new { x.TenantId, x.ExpiryDate });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
 
         modelBuilder.Entity<StockMovement>(b =>
@@ -58,12 +59,7 @@ public sealed class InventoryManagementDbContext : DbContext
             b.Property(x => x.ReferenceNumber).HasMaxLength(80);
             b.Property(x => x.Note).HasMaxLength(300);
             b.HasIndex(x => new { x.TenantId, x.ProductId, x.OccurredAtUtc });
-            b.HasQueryFilter(e =>
-                !e.IsDeleted &&
-                _tenantContext != null &&
-                !_tenantContext.IsSuperAdmin &&
-                _tenantContext.TenantId.HasValue &&
-                e.TenantId == _tenantContext.TenantId.Value);
+            b.HasQueryFilter(e => !e.IsDeleted && HasAuthorizedTenantScope && e.TenantId == EffectiveTenantId);
         });
     }
 

@@ -72,7 +72,7 @@ public sealed class AuditService(
                 a.Module, a.Action, a.Resource, a.ResourceId, a.Description, a.TimestampUtc))
             .ToListAsync(ct);
 
-        return Result.Success(new PagedResponse<AuditTrailEntryDto>(items, total, page, pageSize));
+        return Result.Success(new PagedResponse<AuditTrailEntryDto>(items, page, pageSize, total));
     }
 
     public async Task<Result<IReadOnlyList<RecentActionDto>>> GetRecentActionsAsync(int limit = 10, CancellationToken ct = default)

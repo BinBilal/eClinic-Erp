@@ -17,6 +17,10 @@ public sealed class ReportingManagementDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    private bool IsSuperAdminScope => _tenantContext is { IsSuperAdmin: true };
+    private bool IsTenantScope => _tenantContext is { IsSuperAdmin: false } ctx && ctx.TenantId.HasValue;
+    private Guid EffectiveTenantId => _tenantContext?.TenantId ?? Guid.Empty;
+
     public DbSet<ReportExecutionLog> ReportExecutionLogs => Set<ReportExecutionLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -38,10 +42,8 @@ public sealed class ReportingManagementDbContext : DbContext
             // SuperAdmin sees ONLY TenantId == null; Tenants see ONLY their own TenantId; null context sees 0 rows.
             b.HasQueryFilter(e =>
                 !e.IsDeleted &&
-                _tenantContext != null &&
-                (_tenantContext.IsSuperAdmin
-                    ? e.TenantId == null
-                    : _tenantContext.TenantId.HasValue && e.TenantId == _tenantContext.TenantId.Value));
+                ((IsSuperAdminScope && e.TenantId == null) ||
+                 (IsTenantScope && e.TenantId == EffectiveTenantId)));
         });
     }
 
