@@ -27,8 +27,9 @@ export { ApiClientError as ApiError };
 
 export function getApiBaseUrl(): string {
   const envBase =
-    (import.meta as unknown as { env?: Record<string, string | undefined> })?.env
-      ?.VITE_API_BASE_URL ??
+    (typeof import.meta !== 'undefined' && import.meta.env
+      ? import.meta.env.VITE_API_BASE_URL
+      : undefined) ??
     (globalThis as unknown as { __ECLINIC_TEST_API_BASE_URL__?: string })
       ?.__ECLINIC_TEST_API_BASE_URL__ ??
     '';
@@ -223,7 +224,16 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     }
   }
 
-  const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiClientError(
+      'Unable to connect to the server. Please try again later.',
+      0,
+      'api.network_error'
+    );
+  }
 
   if (res.status === 401 && retryOnUnauthorized && !skipAuth) {
     const newAccessToken = await refreshAccessTokenSingleFlight(baseUrl);
@@ -306,7 +316,16 @@ export async function apiDownloadBlob(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`${baseUrl}${path}`, { method: 'GET', headers });
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}${path}`, { method: 'GET', headers });
+  } catch {
+    throw new ApiClientError(
+      'Unable to connect to the server. Please try again later.',
+      0,
+      'api.network_error'
+    );
+  }
 
   if (res.status === 401 && retryOnUnauthorized) {
     const newAccessToken = await refreshAccessTokenSingleFlight(baseUrl);

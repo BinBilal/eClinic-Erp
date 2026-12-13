@@ -22,6 +22,10 @@ import {
   hasPermission,
   PERMISSIONS,
 } from '../permissions/permissions.ts';
+import {
+  mapLoginErrorMessage,
+  validateLoginFields,
+} from '../../experiences/auth/loginValidation.ts';
 
 function setTestBaseUrl(url: string) {
   (globalThis as unknown as { __ECLINIC_TEST_API_BASE_URL__?: string }).__ECLINIC_TEST_API_BASE_URL__ = url;
@@ -220,6 +224,164 @@ test('apiRequest triggers onSessionExpired and throws ApiClientError on failed r
     );
   } finally {
     unsubscribe();
+    globalThis.fetch = originalFetch;
+    tokenStorage.clear();
+  }
+});
+
+test('validateLoginFields handles empty email, invalid email format, empty password, and valid input', () => {
+  assert.deepEqual(validateLoginFields('', ''), {
+    emailError: 'Please enter your email address.',
+    passwordError: 'Please enter your password.',
+  });
+  assert.deepEqual(validateLoginFields('invalid-email', 'secret123'), {
+    emailError: 'Please enter a valid email address.',
+  });
+  assert.deepEqual(validateLoginFields('user@example.com', ''), {
+    passwordError: 'Please enter your password.',
+  });
+  assert.deepEqual(validateLoginFields('user@example.com', 'secret123'), {});
+});
+
+test('mapLoginErrorMessage maps 401/auth failures, network failures, and API config errors without leaking internals', () => {
+  assert.equal(
+    mapLoginErrorMessage(new ApiClientError('Invalid credentials', 401, 'auth.invalid_credentials')),
+    'Incorrect email or password. Please check your credentials and try again.'
+  );
+  assert.equal(
+    mapLoginErrorMessage(new ApiClientError('Validation Failed', 400)),
+    'Incorrect email or password. Please check your credentials and try again.'
+  );
+  assert.equal(
+    mapLoginErrorMessage(new ApiClientError('Failed to fetch', 0, 'api.network_error')),
+    'Unable to connect to the server. Please try again later.'
+  );
+  assert.equal(
+    mapLoginErrorMessage(new ApiClientError('Bad Gateway', 502)),
+    'Unable to connect to the server. Please try again later.'
+  );
+  assert.equal(
+    mapLoginErrorMessage(new TypeError('Failed to fetch')),
+    'Unable to connect to the server. Please try again later.'
+  );
+  assert.match(
+    mapLoginErrorMessage(
+      new ApiClientError('Backend API base URL is not configured (VITE_API_BASE_URL).', 503, 'api.unconfigured')
+    ),
+    /VITE_API_BASE_URL/
+  );
+});
+
+test('apiRequest rejects cleanly with api.unconfigured and api.network_error', async () => {
+  setTestBaseUrl('');
+  await assert.rejects(
+    () => apiRequest('/api/identity/auth/login', { method: 'POST', skipAuth: true }),
+    (err: unknown) => err instanceof ApiClientError && err.code === 'api.unconfigured' && err.status === 503
+  );
+
+  setTestBaseUrl('https://api.test.local');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new TypeError('fetch failed');
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => apiRequest('/api/identity/auth/login', { method: 'POST', skipAuth: true }),
+      (err: unknown) =>
+        err instanceof ApiClientError &&
+        err.code === 'api.network_error' &&
+        err.status === 0 &&
+        err.message === 'Unable to connect to the server. Please try again later.'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('login flow sends exact DTO payload, stores tokens on 200, and maps 401 securely', async () => {
+  setTestBaseUrl('https://gateway.test.local');
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedBody: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    if (capturedBody.password === 'valid-pass-1') {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            accessToken: 'jwt-access-1',
+            refreshToken: 'refresh-1',
+            accessTokenExpiresAtUtc: new Date(Date.now() + 60_000).toISOString(),
+            refreshTokenExpiresAtUtc: new Date(Date.now() + 120_000).toISOString(),
+            mustChangePassword: false,
+            user: {
+              id: 'u-admin',
+              email: 'admin@eclinic.local',
+              fullName: 'Platform Admin',
+              tenantId: null,
+              tenantType: 0,
+              isActive: true,
+              mustChangePassword: false,
+              roles: ['SuperAdmin'],
+              permissions: ['platform.dashboard.read'],
+              createdAtUtc: new Date().toISOString(),
+              lastLoginAtUtc: null,
+            },
+          },
+          message: 'Authenticated successfully.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        status: 401,
+        title: 'auth.invalid_credentials',
+        detail: 'Invalid credentials',
+      }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const authRes = await apiRequest<{
+      accessToken: string;
+      refreshToken: string;
+      user: { tenantType: number; tenantId: null; roles: string[] };
+    }>('/api/identity/auth/login', {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify({
+        email: 'admin@eclinic.local',
+        password: 'valid-pass-1',
+        deviceInfo: 'test-agent',
+      }),
+    });
+
+    assert.equal(capturedUrl, 'https://gateway.test.local/api/identity/auth/login');
+    assert.equal(capturedBody.email, 'admin@eclinic.local');
+    assert.equal(authRes.accessToken, 'jwt-access-1');
+    assert.equal(resolveExperienceForUser(authRes.user), 'super_admin');
+
+    try {
+      await apiRequest('/api/identity/auth/login', {
+        method: 'POST',
+        skipAuth: true,
+        body: JSON.stringify({ email: 'admin@eclinic.local', password: 'wrong-password' }),
+      });
+      assert.fail('Expected 401 ApiClientError');
+    } catch (err) {
+      assert.equal(
+        mapLoginErrorMessage(err),
+        'Incorrect email or password. Please check your credentials and try again.'
+      );
+    }
+  } finally {
     globalThis.fetch = originalFetch;
     tokenStorage.clear();
   }

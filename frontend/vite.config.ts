@@ -9,6 +9,7 @@ const frontendDir = import.meta.dirname;
 export default defineConfig(() => {
   return {
     root: frontendDir,
+    envDir: frontendDir,
     plugins: [
       react(),
       tailwindcss(),

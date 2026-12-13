@@ -6,6 +6,7 @@ import {
   EyeOff,
   Info,
   KeyRound,
+  Loader2,
   Lock,
 } from 'lucide-react';
 import { Logo } from '../../components/ui/Logo';
@@ -14,6 +15,7 @@ import { ApiError } from '../../core/api/apiClient';
 import { useAuth } from '../../core/auth/AuthContext';
 import { resolveExperienceForUser } from '../../core/auth/authTypes';
 import { ExperienceRole } from '../../types/erp';
+import { mapLoginErrorMessage, validateLoginFields } from './loginValidation';
 
 interface LoginViewProps {
   onAuthenticate: (role: ExperienceRole) => void;
@@ -35,6 +37,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
 
   // Mandatory first-login password change flow
   const [pendingChangeEmail, setPendingChangeEmail] = useState<string | null>(null);
@@ -53,11 +57,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     setError('');
+    setEmailError('');
+    setPasswordError('');
     clearSessionNotice();
 
-    if (!email.trim() || !password) {
-      setError('Please enter both your work email address and password.');
+    const fieldErrors = validateLoginFields(email, password);
+    if (fieldErrors.emailError || fieldErrors.passwordError) {
+      setEmailError(fieldErrors.emailError ?? '');
+      setPasswordError(fieldErrors.passwordError ?? '');
       return;
     }
 
@@ -73,7 +83,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
       }
 
       const targetExperience = resolveExperienceForUser(response.user);
-      if (!targetExperience) {
+      if (!targetExperience || targetExperience === 'login' || targetExperience === 'public') {
         setError(
           'Your account does not have an assigned platform or tenant workspace role. Contact MI’AH ICT Support.'
         );
@@ -81,11 +91,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
       }
       onAuthenticate(targetExperience);
     } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : 'Unable to reach the authentication service. Verify your API connection and try again.';
-      setError(message);
+      setError(mapLoginErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -321,7 +327,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
               </div>
             </form>
           ) : (
-            <form onSubmit={handleLogin} className="space-y-4">
+            <form onSubmit={handleLogin} noValidate className="space-y-4">
               <div>
                 <label
                   htmlFor="login-email"
@@ -333,12 +339,30 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
                   id="login-email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailError) setEmailError('');
+                    if (error) setError('');
+                  }}
                   autoComplete="email"
-                  required
+                  aria-invalid={Boolean(emailError)}
+                  aria-describedby={emailError ? 'login-email-error' : undefined}
                   placeholder="Enter your email address"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#396BA4]"
+                  className={`w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0D1628] border rounded-lg focus:outline-none ${
+                    emailError
+                      ? 'border-[#DC2626] dark:border-red-500 focus:border-[#DC2626]'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-[#396BA4]'
+                  }`}
                 />
+                {emailError && (
+                  <p
+                    id="login-email-error"
+                    role="alert"
+                    className="mt-1.5 text-xs text-[#DC2626] dark:text-red-400"
+                  >
+                    {emailError}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -354,11 +378,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (passwordError) setPasswordError('');
+                      if (error) setError('');
+                    }}
                     autoComplete="current-password"
-                    required
+                    aria-invalid={Boolean(passwordError)}
+                    aria-describedby={passwordError ? 'login-password-error' : undefined}
                     placeholder="Enter your password"
-                    className="w-full pl-10 pr-10 py-2.5 text-sm bg-white dark:bg-[#0D1628] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#396BA4]"
+                    className={`w-full pl-10 pr-10 py-2.5 text-sm bg-white dark:bg-[#0D1628] border rounded-lg focus:outline-none ${
+                      passwordError
+                        ? 'border-[#DC2626] dark:border-red-500 focus:border-[#DC2626]'
+                        : 'border-slate-300 dark:border-slate-700 focus:border-[#396BA4]'
+                    }`}
                   />
                   <button
                     type="button"
@@ -369,14 +402,24 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticate }) => {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {passwordError && (
+                  <p
+                    id="login-password-error"
+                    role="alert"
+                    className="mt-1.5 text-xs text-[#DC2626] dark:text-red-400"
+                  >
+                    {passwordError}
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 rounded-lg bg-[#1E396A] hover:bg-[#162b52] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                className="w-full py-2.5 rounded-lg bg-[#1E396A] hover:bg-[#162b52] disabled:opacity-60 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2"
               >
-                {submitting ? 'Signing In...' : 'Login'}
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{submitting ? 'Signing In...' : 'Login'}</span>
               </button>
             </form>
           )}
